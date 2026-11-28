@@ -82,9 +82,17 @@ allowed, quoted: `'fp16_mul:test_sub*'`) or `--all`. Results go to
 `regress/<timestamp>/`, with a dashboard (`index.html`) and, for every
 failure, its seed, log and a one-test `repro:` command. It prints a line as
 each run finishes (`[12/96] PASS  fp16_mul:test_ties  seed 123  4.1s`), and a
-failure's `repro:` line at once, so you can start on it while the rest run. Waves are off by
-default here (`--waves` turns them on); `--code-cov` adds line and toggle
-coverage.
+failure's `repro:` line at once, so you can start on it while the rest run.
+Waves are off by default here (`--waves` turns them on); `--code-cov` adds
+line and toggle coverage.
+
+**Totals across runs are coverage bins.** Each run is its own process, so a
+count over many seeds (how many results fell in each class, how often a
+corner was hit) is a cocotb-coverage bin the test samples. `regress` adds the
+hits of every passing run: the dashboard's coverage page shows each bin's
+total and the first test and seed that hit it, and
+`regress/<timestamp>/<target>/merged_coverage.yml` holds the totals. Failed
+runs are left out unless `--cov-from-failed`.
 
 **`tests`** lists the names `run` and `regress` take, one per test function or
 per `dv.tests` entry, with its seeds, timeout, own plusargs and whether it's
@@ -96,6 +104,16 @@ run that hits it is stopped and reported as an error (`timed out after 1h`)
 with its repro line; a hang is a bug to report like any failure.
 
 `sim/` and `regress/` are git-ignored. Never commit them.
+
+**A throwaway project** (a quick experiment, a cut-down test) goes inside the
+repo, because the tool sees only the repo: `/tmp` and your home don't exist
+for it. Put it under a git-ignored `sim/` folder of your own and delete it
+when you're done:
+- DV: `src/<module>/dv/sim/scratch/`
+- designer: `src/<module>/rtl/doc/examples/sim/scratch/`
+
+Give it its own `opendv.yaml` project file and run from inside it; the
+nearest project file wins, so it never touches the real ones.
 
 ## Seeds
 
@@ -188,8 +206,9 @@ works only because registers start at zero fails here, as it should.
 ## When something goes wrong
 
 - **`BUILD ERROR`**: the Verilator messages follow; the full compile output is
-  in the `build.log` the message names (`sim/_build/<target>/.../last_failed/`). A missing file usually means the filelist is wrong; the
-  filelist is the designer's.
+  in the `build.log` the message names (`sim/_build/<target>/.../last_failed/`).
+  A missing file usually means the filelist is wrong; the filelist is the
+  designer's.
 - **`no tests yet`**: the target's `dv/tests/` has no `test_*.py`.
 - **`unknown target`**: name it by its folder (`fp16_mul`), or list them with
   `targets`.
