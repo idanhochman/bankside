@@ -37,10 +37,11 @@ options.
   with nothing to do exits 0, so `lint --all` and `regress --all` work as
   gates from the start; `targets` shows each module's RTL and tests.
 
-## The four commands
+## The commands
 
 ```bash
-src/common/util/opendv targets                        # the targets, toplevels and tests
+src/common/util/opendv targets                        # the targets, toplevels and test files
+src/common/util/opendv tests fp16_mul                 # the tests run and regress take, with their settings
 src/common/util/opendv lint fp16_mul                  # Verilator -Wall on the RTL, no tests needed
 src/common/util/opendv run fp16_mul:test_ties         # ONE test, one random seed, waves on
 src/common/util/opendv regress fp16_mul --seeds 20    # many tests x many seeds, the dashboard
@@ -84,6 +85,15 @@ each run finishes (`[12/96] PASS  fp16_mul:test_ties  seed 123  4.1s`), and a
 failure's `repro:` line at once, so you can start on it while the rest run. Waves are off by
 default here (`--waves` turns them on); `--code-cov` adds line and toggle
 coverage.
+
+**`tests`** lists the names `run` and `regress` take, one per test function or
+per `dv.tests` entry, with its seeds, timeout, own plusargs and whether it's
+skipped. A test can have its own settings in the target's `opendv.yaml`
+(see [references/opendv_yaml.md](references/opendv_yaml.md)).
+
+**Every run has a time limit**, 1 hour unless `timeout:` says otherwise. A
+run that hits it is stopped and reported as an error (`timed out after 1h`)
+with its repro line; a hang is a bug to report like any failure.
 
 `sim/` and `regress/` are git-ignored. Never commit them.
 
