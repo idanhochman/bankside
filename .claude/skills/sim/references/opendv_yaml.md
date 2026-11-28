@@ -14,6 +14,7 @@ targets:                     # every module, listed as soon as it exists
   - src/fp16_add
 defaults:
   seeds: 8                   # random seeds per test in a regression
+  timeout: 1h                # a run still going after this is stopped (an error); none = no limit
   waves: false               # FST dumps in regress (run always dumps)
   code_cov: false
   sim:
@@ -36,17 +37,58 @@ dv:
 coverage:
   functional: coverage.yml   # the file tests write with cocotb-coverage
 seeds: 20                    # this target's seeds, instead of the default
+timeout: 10m                 # this target's run limit, instead of the default
 waves: true                  # this target's waves, instead of the default
 sim:
   build_args: []             # added after the project's
   plusargs: []               # added after the project's
 ```
 
-Only `toplevel` and `rtl.filelist` are required. `dv/env/` goes on the
+Only `toplevel` and `rtl.filelist` are required.
+
+## A test's own settings
+
+An entry of `dv.tests` is a module name or glob, or a test function with
+settings under it:
+
+```yaml
+dv:
+  tests:
+    - test_*                        # every other test, with the target's settings
+    - test_random_ops:
+        seeds: 50                   # a count or a list
+        plusargs: [+N=5000, +MIX=subnormal]   # after the project's and the target's
+        timeout: 30m
+    - test_traffic:                 # one function, two entries: each needs a name
+        name: traffic_burst
+        plusargs: [+MODE=burst]
+    - test_traffic:
+        name: traffic_random
+        plusargs: [+MODE=random]
+    - test_long:
+        skip: true                  # not in a regression unless named; run works
+        waves: false
+```
+
+- A test listed with settings runs only as its entries; the `test_*` glob
+  doesn't add another run of it.
+- `regress fp16_mul:test_traffic` runs both entries. `run` takes an entry's
+  name: `run fp16_mul:traffic_burst --seed 5`. Repro lines name the entry.
+- The test reads them with `cocotb.plusargs`:
+  `n = int(cocotb.plusargs.get("N", 1000))`; a bare `+FLAG` is
+  `"FLAG" in cocotb.plusargs`. Give every plusarg a default, so the test also
+  runs without it.
+- opendv refuses a function listed twice without names, two entries with one
+  name, and an entry whose function doesn't exist (a typo or a rename).
+- `build_args` can't be per test: a target's tests share one build. `dv/env/` goes on the
 Python path by itself when it exists.
 
 ## Precedence
 
-- `seeds` and `waves`: the command line, then the target, then `defaults`.
-- `sim.build_args` and `sim.plusargs`: the project's, then the target's,
-  both used.
+- `seeds`, `waves` and `timeout`: the command line (seeds and waves only),
+  then the test's entry, then the target, then `defaults`. The built-in
+  timeout is 1 hour.
+- `sim.build_args`: the project's, then the target's, both used.
+- `plusargs`: the project's, then the target's, then the test's, all used.
+- Seeds start at 1: Verilator reads seed 0 as "pick one at random", so opendv
+  refuses it.
