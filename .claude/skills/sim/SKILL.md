@@ -61,18 +61,27 @@ logic [21:0] product;
 
 Never turn a warning off for a whole file or the whole project.
 
-**`run`** is for debugging one test. It builds, runs one seed and keeps
-everything in `sim/<target>/<test>/build_1/` at the repo root: `sim.log`,
-`results.xml`, `dump.fst`, and `build.log` for compile errors. It ends with
-`PASS` or `FAIL`, the seed, and a `rerun:` command. Running it again
-overwrites `build_1`; `--tag 2` keeps it and builds afresh in `build_2`.
-`--no-waves` skips the dump.
+**`run`** is for debugging one test. It runs one seed and keeps the results
+in `sim/<target>/<test>/build_1/` at the repo root: `sim.log`, `results.xml`
+and `dump.fst`. It ends with `PASS` or `FAIL`, the seed, and a `rerun:`
+command. Running it again overwrites `build_1`; `--tag 2` keeps those results
+and writes new ones in `build_2`. `--no-waves` skips the dump.
+
+**Compiling is cached.** `run` and `regress` share compiled models in
+`sim/_build/<target>/`. The first run of a target compiles it (tens of
+seconds); later runs reuse that build until a file it read (filelist, RTL,
+`` `include `` files) or a setting (build args, waves) changes, so a rerun
+takes seconds. The output says `built in ...` or `reused`. `--rebuild` forces
+a compile; you shouldn't need it. Runs started at the same time share one
+compile.
 
 **`regress`** is the real check: every selected test, once per seed, each in
 its own simulator process from power-on. Name targets, `target:test` (globs
 allowed, quoted: `'fp16_mul:test_sub*'`) or `--all`. Results go to
 `regress/<timestamp>/`, with a dashboard (`index.html`) and, for every
-failure, its seed, log and a one-test `repro:` command. Waves are off by
+failure, its seed, log and a one-test `repro:` command. It prints a line as
+each run finishes (`[12/96] PASS  fp16_mul:test_ties  seed 123  4.1s`), and a
+failure's `repro:` line at once, so you can start on it while the rest run. Waves are off by
 default here (`--waves` turns them on); `--code-cov` adds line and toggle
 coverage.
 
@@ -169,7 +178,7 @@ works only because registers start at zero fails here, as it should.
 ## When something goes wrong
 
 - **`BUILD ERROR`**: the Verilator messages follow; the full compile output is
-  in `build.log`. A missing file usually means the filelist is wrong; the
+  in the `build.log` the message names (`sim/_build/<target>/.../last_failed/`). A missing file usually means the filelist is wrong; the
   filelist is the designer's.
 - **`no tests yet`**: the target's `dv/tests/` has no `test_*.py`.
 - **`unknown target`**: name it by its folder (`fp16_mul`), or list them with
