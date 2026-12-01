@@ -8,6 +8,7 @@ project: bankside
 targets:
   - src/common
   - src/fp16_mul
+  - src/fp16_mul/dv/wide    # fp16_mul_wide: the 1024-lane wrapper (DV's)
   - src/fp16_add
   - src/pcu_ctrl
   - src/pcu_datapath

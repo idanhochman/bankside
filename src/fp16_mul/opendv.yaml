@@ -1,6 +1,7 @@
 # The opendv target for fp16_mul. Owner: DV.
-# List it in the root opendv.yaml's targets from the start: until dv/tests holds
-# a test, `opendv lint` checks it and `opendv regress` skips it.
+# The unit as the toplevel: ports, the directed sets and the random sweeps
+# (testplan dv/README.md). The structured sets run on the 1024-lane wrapper,
+# the fp16_mul_wide target in dv/wide/.
 version: 1
 name: fp16_mul
 toplevel: fp16_mul
@@ -10,3 +11,6 @@ rtl:
 
 dv:
   tests: [test_*]
+
+coverage:
+  functional: coverage.yml   # written by the sweep (dv/env/fmul_coverage.py)
