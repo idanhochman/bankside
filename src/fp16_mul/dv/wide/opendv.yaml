@@ -1,0 +1,15 @@
+# The opendv target fp16_mul_wide. Owner: DV.
+# 1024 fp16_mul lanes in a DV wrapper, for the structured sets (C1 to C4 and
+# every NaN class, 6.7M pairs) and for the [FMUL-1] port check by lint
+# (testplan src/fp16_mul/dv/README.md, "Harness").
+version: 1
+name: fp16_mul_wide
+toplevel: fp16_mul_wide
+
+rtl:
+  filelist: fp16_mul_wide.f
+
+dv:
+  dir: .
+  tests: [test_*]
+  pythonpath: [../env]

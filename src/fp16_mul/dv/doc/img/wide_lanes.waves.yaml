@@ -1,0 +1,16 @@
+dump: sim/fp16_mul_wide/test_subnormals/build_1/dump.fst
+run: src/common/util/opendv run fp16_mul_wide:test_subnormals --seed 5
+signals:
+  - fp16_mul_wide.g_lane[3].u_mul.a
+  - fp16_mul_wide.g_lane[3].u_mul.b
+  - fp16_mul_wide.g_lane[3].u_mul.p
+  - fp16_mul_wide.g_lane[7].u_mul.a
+  - fp16_mul_wide.g_lane[7].u_mul.b
+  - fp16_mul_wide.g_lane[7].u_mul.p
+from: 0ns
+to: 8ns
+markers:
+  - {at: 1ns, label: "step 1"}
+  - {at: 2ns, label: "step 2"}
+  - {at: 6ns, label: "step 6"}
+width: 1200

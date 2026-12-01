@@ -7,7 +7,9 @@ with [`fmul_check.out`](../doc/examples/fmul_check.out)) and from [VER-4]. It
 carries out VER-4 for the multiplier. It says what each test applies, what it
 compares against, how many vectors it runs and why. The tests and the oracle
 environment are written to this plan in #86, and run against the RTL in #74.
-Until then nothing below has run against the RTL.
+#86 ran them once on the merged RTL, to check that they work: all pass
+([`doc/sweeps.md`](doc/sweeps.md#results)). #74 owns the RTL regression and
+its review page.
 
 Every requirement ID in `../doc/` appears in [Requirement
 coverage](#requirement-coverage), with the tests that check it. A requirement
@@ -40,10 +42,10 @@ with no test is listed as uncovered, with the reason.
 | [FMUL-4] | five operand classes, by bits alone; no flush to zero; sNaN and qNaN alike | `test_class_matrix`, `test_subnormals`, `test_nan_classes` | planned |
 | [FMUL-5] | result by operand class, both orders | `test_class_matrix`, `test_specials`, `test_worked_cases` (#30 to #43) | planned |
 | [FMUL-6] | sign is `a[15]` XOR `b[15]` on every non-NaN result; NaN sign 0 | `test_class_matrix` (every class pair, all four sign combinations), `test_worked_cases` (#3, #13, #27, #30 to #34, #36, #40), every oracle comparison (bit for bit) | planned |
-| [FMUL-7] | the exact product rounded once, RNE, subnormals, overflow at 65520 | `test_worked_cases` (#1 to #29), `test_ties`, `test_bounds`, `test_exponent_grid`, `test_subnormals`, `test_sweep`, `test_exhaustive` | planned |
+| [FMUL-7] | the exact product rounded once, RNE, subnormals, overflow at 65520 | `test_worked_cases` (#1 to #29), `test_ties`, `test_bounds`, `test_exponent_grid`, `test_subnormals`, `test_sweep` | planned |
 | [FMUL-8] | every NaN result is exactly 0x7E00 | `test_nan_classes`, `test_specials`, `test_worked_cases` (#37 to #43); the [NaN rule](#the-nan-comparison) in every comparison | planned |
 | [FMUL-9] | no flags or other outputs | `test_ports` and the lint check (`p` is the only output). That the result follows from [FMUL-7] alone is shown by every result check | planned |
-| [FMUL-10] | `p(a, b)` = `p(b, a)` bit for bit, NaN included | `test_swapped` (no oracle: the two results compared with each other); `test_worked_cases` #42 against #43, and every row run swapped; `test_specials` and `test_exhaustive` run both orders | planned |
+| [FMUL-10] | `p(a, b)` = `p(b, a)` bit for bit, NaN included | `test_swapped` (no oracle: the two results compared with each other); `test_worked_cases` #42 against #43, and every row run swapped; `test_specials` runs both orders | planned |
 | [FMUL-11] | combinational, one stage; paths `a`, `b` to `p` only; S3 timing | Every test reads `p` with no clock anywhere (none exists, [FMUL-1]); `test_no_state` | partly planned. **The delay is uncovered here**: it belongs to the M2 synthesis run on ASAP7 (designer, `syn/`) and to [DP-17]'s S3 path in `pcu_datapath` |
 | [VER-4] | unit verified alone against NumPy `float16`: directed specials, a weighted random sweep, NaNs bit-exact against 0x7E00, every NaN operand class | all tests below | planned. VER-4's Inf − Inf case is `fp16_add`'s |
 
@@ -78,7 +80,12 @@ change run times only, not which pairs are covered.
 | Target | Toplevel | Where | For |
 |---|---|---|---|
 | `fp16_mul` | `fp16_mul` itself | `src/fp16_mul/opendv.yaml`, tests in `dv/tests/` | the unit as the toplevel: ports, small directed sets, the random sweeps |
-| `fp16_mul_wide` | `fp16_mul_wide`, a DV wrapper of 1024 instances | `src/fp16_mul/dv/wide/` (`opendv.yaml`, the wrapper `.sv`, a filelist that pulls in `-F ../../rtl/fp16_mul.f`), listed in the root `opendv.yaml` | the large structured sets and the exhaustive slices, at about 40 times the single-lane rate |
+| `fp16_mul_wide` | `fp16_mul_wide`, a DV wrapper of 1024 instances | `src/fp16_mul/dv/wide/` (`opendv.yaml`, the wrapper `.sv`, a filelist that pulls in `-F ../../rtl/fp16_mul.f`), listed in the root `opendv.yaml` | the large structured sets (6.7M pairs), at about 40 times the single-lane rate |
+
+The wide target is there for the structured sets and the port check. Their
+6.7M pairs would take about 8 minutes per seed on the single-lane toplevel
+(at 14000 vectors/s), and about 15 s on the wrapper; and the wrapper is what
+`opendv lint` checks [FMUL-1]'s port list on (below).
 
 The wrapper's ports are `a`, `b` and `p`, each 16 × 1024 bits. Instance *l*
 takes bits `[16l+15 : 16l]` of each, connected by name as `.a()`, `.b()` and
@@ -119,8 +126,10 @@ The same throwaway run linted such a wrapper around deliberately wrong stubs
 - **A second expected value on the worked cases.** `test_worked_cases`
   compares `p` both with the oracle and with the literal `p` column of the
   spec's table, so an oracle fault can't pass on those rows.
-- **Oracle self-check, with no RTL** (#86): a script in `dv/env/`, run with
-  plain Python and no simulator, checks:
+- **Oracle self-check, with no RTL** (#86): `dv/env/selfcheck.py`, run with
+  plain Python and no simulator
+  (`.venv/bin/python src/fp16_mul/dv/env/selfcheck.py` from the repo root),
+  checks:
   - the oracle against the 43 worked cases: their `p` column, with the NaN
     rule, and their NumPy column, raw bits included, so the image's NumPy
     behaves like the one the spec used;
@@ -185,13 +194,14 @@ still replays from its seed. Pair counts are ordered pairs (one vector each).
 
 | Test | Target | Per seed | Per default regression (8 seeds) | Estimated time per seed |
 |---|---|---|---|---|
-| `test_sweep` | `fp16_mul` | 2¹⁸ = 262144 weighted random pairs | 2.1M | about 20 s |
-| `test_swapped` | `fp16_mul` | 2¹⁷ = 131072 weighted random pairs, each applied as (`a`, `b`) and then (`b`, `a`): 262144 vectors | 1.0M pairs | about 20 s |
-| `test_exhaustive` | `fp16_mul_wide` | one slice of 2²⁴ = 16777216 pairs | 8 slices, 134M pairs, 3.1% of 2³² | about 35 s |
+| `test_sweep` | `fp16_mul` | 2¹⁸ = 262144 weighted random pairs | 2.1M | about 20 s (measured on the RTL in #86: 37 s, 25 s of it simulation) |
+| `test_swapped` | `fp16_mul` | 2¹⁷ = 131072 weighted random pairs, each applied as (`a`, `b`) and then (`b`, `a`): 262144 vectors | 1.0M pairs | about 20 s (measured: 28 s) |
 
 Time estimates are from the stub rates under [Harness](#harness). A full
-default regression of both targets is then about 15 minutes of CPU, about
-4 minutes on a 4-core host, plus the builds.
+default regression of both targets, the structured sets included, is then
+about 10 minutes of CPU, plus the builds. Measured in #86 on the RTL: 96
+runs in 360 s on 4 workers, about 24 minutes of CPU, the wide tests 15 to
+30 s each.
 
 **`test_sweep`, weighted random.** Each operand is drawn by class, with these
 weights:
@@ -208,41 +218,39 @@ Then 20% of the pairs are replaced by a constructed pair. The `a` is a random
 finite non-zero operand. The `b` is one of the 4 patterns nearest 65520/`a`,
 2⁻¹⁴/`a` or 2⁻²⁵/`a` (C4's construction, around a random `a`), or the pair is
 a tie from `test_ties`' families, with `a`'s exponent moved by a random amount
-where the product stays a tie. The uniform 20% keeps every pattern possible,
+where the product stays a tie (where no move keeps it a tie, the tie is used
+as it is). Half of the constructed pairs are bounds and half are ties, and
+every operand of the 10% edge draw and of a constructed pair gets a random
+sign. The uniform 20% keeps every pattern possible,
 so the weighting can't exclude anything.
 
 The test also checks its own stimulus. It fails if fewer than 1% of its results
 fall in any of the five classes (zero, subnormal, normal, Inf, NaN), or in
 either sign of each non-NaN class, or if fewer than 0.5% of its pairs are exact
-ties. So the weighting can't drift until a class goes unseen.
+ties. So the weighting can't drift until a class goes unseen. The floors are
+on the results, not the operands: dropping the subnormal operand draw alone
+doesn't trip them, since normal × normal products still give subnormal
+results; drawing every operand uniformly, with no constructed pairs, does
+(±0 results and ties fall below their floors).
+
+The sweep also counts its results in coverage bins (`dv/env/fmul_coverage.py`,
+written to `coverage.yml`): each class and sign of the result, and ties
+rounded up and down. `regress` adds them over the seeds, so a regression
+reports how many of each it checked.
 
 **`test_swapped`** ([FMUL-10]): the same draws. Each pair is applied in both
 orders, and the two `p` are compared with each other, bit for bit and with no
 oracle. This is the "one swapped sweep" of the spec's choice table. A NaN must
 match too (both 0x7E00). The two results are also checked against the oracle.
 
-**`test_exhaustive`, all 2³² pairs in 256 slices.** Slice *k* = `OPENDV_SEED`
-mod 256 covers every `a` in [256*k*, 256*k* + 255] against every `b`. The
-results are checked against the oracle with the NaN rule. An ordinary
-regression runs 8 random slices. The full sweep is one command:
-
-```bash
-src/common/util/opendv regress 'fp16_mul_wide:test_exhaustive' --seed-list $(seq 0 255)
-```
-
-Estimated at about 2.5 hours of CPU, or about 40 minutes on 4 workers. It is
-run once in #74 and again on every RTL change to `fp16_mul`, and the review
-page records the run. Every ordered pair is checked against a symmetric
-expected value (NaN → 0x7E00), so the full run also proves [FMUL-10] on every
-pair.
-
 **Why these sizes.**
 
-- All 2³² pairs on the single-lane toplevel would take about 80 CPU-hours at
-  14000 vectors/s. That isn't practical for any regression.
-- The 1024-lane wrapper brings this to about 2.5 CPU-hours, practical for a
-  deliberate full run but too long for every regression and for CI. So the full
-  run is opt-in, and each regression takes 8 random slices.
+- Covering all 2³² pairs on the RTL is not a goal of this plan (the
+  maintainer's decision, in #86). The spec already ran its two models,
+  NumPy and ANEMOS on all 2³² pairs ([how the cases are
+  checked](../doc/README.md#how-the-cases-are-checked)); what the RTL has to
+  meet is covered here by the structured sets, which hit every bound and
+  class deliberately, and by the random sweeps.
 - The structured sets (`test_specials` to `test_bounds`, 6.7M pairs, about 15 s
   on the wide target) run every time. They cover every operand class
   pair, every exponent pair, every subnormal and every rounding bound
@@ -268,6 +276,9 @@ pair.
 
 ## Review pages (in #86)
 
+Started in #86, in [`doc/`](doc/README.md): `worked_cases.md`,
+`wide_harness.md`, `sweeps.md` and `ports_lint.md`.
+
 Pages go in `dv/doc/`, with GTKWave images and markers (the waves skill). Each
 page shows a run where the check fails on purpose.
 
@@ -275,23 +286,27 @@ page shows a run where the check fails on purpose.
 |---|---|---|
 | worked cases and the NaN rule | a few worked cases (#5, #11, #21, #37, #39) on `a`, `b` and `p`, with markers on each vector and its check | one expected bit flipped in a copy of the table; the NaN rule loosened to a class match, then a stub that gives 0x7E01 for #39 is caught by the real rule |
 | the wide harness | a toy trace: 4 pairs, the lanes they land in for a seed, the packed integers, the oracle and the per-lane check | a stub wrapper with two lanes swapped |
-| sweeps and exhaustive slices | the seed → slice mapping, the class-count self-check, the results of the full 256-slice run | a weighting that removes subnormals trips the class-count check |
+| sweeps | the weighted draws and the class-count self-check | uniform draws with no constructed pairs trip the class-count check |
 | ports and lint | `opendv lint fp16_mul_wide` on the RTL, and on throwaway stubs with an extra port, a 15-bit `p` and an inverted direction | the three stubs |
 
 ## Not covered, or not yet verified
 
 - [FMUL-3]'s X/Z clause, [FMUL-1]'s "no parameters" and [FMUL-11]'s delay are
   uncovered here, as the table above says. [FMUL-2] belongs to the parent.
-- Everything in this plan is unverified until #86 writes it and #74 runs it.
-  The run times are estimates from a stub.
+- The tests are written (#86) and pass once on the merged RTL; #74 runs and
+  records the RTL regression. The run times in "Sweeps" are stub estimates,
+  with the #86 measurements beside them.
 - An RTL-against-ANEMOS check isn't run at unit level. The spec ran ANEMOS's
   `half` on all 2³² pairs and found it equal to NumPy on every non-NaN result
   ([ANEMOS compared](../doc/README.md#anemos-compared)), so a full pass
   against NumPy implies agreement with ANEMOS outside NaN bits. VER-2 compares
   them at kernel level.
 
-- `env/`: the verification environment (the oracle and its self-check, the
-  stimulus builders).
+- `env/`: the verification environment: the oracle (`fp16.py`), its
+  self-check (`selfcheck.py`), the spec's tables read from its text
+  (`spec_tables.py`), the stimulus builders (`stimulus.py`), the cocotb
+  harness (`harness.py`) and the sweep's coverage bins (`fmul_coverage.py`).
 - `tests/`: the cocotb tests on the `fp16_mul` target.
-- `wide/`: the `fp16_mul_wide` target (the wrapper and its tests).
+- `wide/`: the `fp16_mul_wide` target (`opendv.yaml`, the wrapper
+  `fp16_mul_wide.sv`, its filelist, and its tests in `wide/tests/`).
 - `doc/`: review pages.
