@@ -21,9 +21,9 @@ import numpy as np
 from cocotb.triggers import Timer
 
 from fp16 import compare, u16
+from lanes import LANES, shuffled, steps, unpack
 from selfcheck import worked_case_check
 
-LANES = 1024
 MAX_REPORT = 10
 
 
@@ -49,12 +49,6 @@ def start(dut, target, test):
                   seed(), rerun(target, test))
 
 
-def shuffled(r, *arrays):
-    """The arrays in one seeded random order, and the order used."""
-    order = r.permutation(len(arrays[0]))
-    return [np.asarray(x)[order] for x in arrays] + [order]
-
-
 async def apply_single(dut, a, b):
     """Apply each pair in turn on the single-lane toplevel; return p."""
     p = np.empty(len(a), dtype=np.uint16)
@@ -67,30 +61,17 @@ async def apply_single(dut, a, b):
     return p
 
 
-def pack(x):
-    """1024 uint16 lanes as one integer, lane l at bits [16l+15 : 16l]."""
-    return int.from_bytes(u16(x).astype("<u2").tobytes(), "little")
-
-
-def unpack(v):
-    return np.frombuffer(v.to_bytes(2 * LANES, "little"), dtype="<u2").astype(np.uint16)
-
-
 async def apply_wide(dut, a, b):
     """Apply the pairs 1024 at a time on the wide wrapper; return (p, lane),
     in the order given. The last step's unused lanes get 0 x 0."""
     n = len(a)
-    steps = -(-n // LANES)
-    pad = steps * LANES - n
-    pa = np.concatenate([u16(a), np.zeros(pad, dtype=np.uint16)])
-    pb = np.concatenate([u16(b), np.zeros(pad, dtype=np.uint16)])
-    p = np.empty(steps * LANES, dtype=np.uint16)
-    for s in range(steps):
-        lo = s * LANES
-        dut.a.value = pack(pa[lo:lo + LANES])
-        dut.b.value = pack(pb[lo:lo + LANES])
+    p = []
+    for va, vb in steps(a, b):
+        dut.a.value = va
+        dut.b.value = vb
         await Timer(1, "ns")
-        p[lo:lo + LANES] = unpack(dut.p.value.to_unsigned())
+        p.append(unpack(dut.p.value.to_unsigned()))
+    p = np.concatenate(p)
     lane = np.arange(n) % LANES
     return p[:n], lane
 
