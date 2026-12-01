@@ -1,0 +1,14 @@
+dump: sim/fp16_mul/test_worked_cases/build_1/dump.fst
+run: src/common/util/opendv run fp16_mul:test_worked_cases --seed 5
+signals:
+  - fp16_mul.a
+  - fp16_mul.b
+  - fp16_mul.p
+from: 44ns
+to: 54ns
+markers:
+  - {at: 45ns, label: "#5"}
+  - {at: 46ns, label: "#11"}
+  - {at: 48ns, label: "#39"}
+  - {at: 52ns, label: "#37"}
+width: 1200
