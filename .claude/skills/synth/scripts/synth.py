@@ -84,6 +84,34 @@ def mode() -> str:
     return "unknown"
 
 
+# ORFS prints "Running <script>.tcl, stage <N>_<name>" as each stage starts; N is the step.
+STAGE = re.compile(r"^Running \S+, stage (\d)_")
+STEPS = {"1": "synthesis", "2": "floorplan", "3": "placement", "4": "clock tree", "5": "routing",
+         "6": "final reports"}
+
+
+def run_flow(cmd: list[str], env: dict, t0: float) -> subprocess.CompletedProcess:
+    """Run the flow with its output in /work/flow.log, printing a line as each step starts,
+    so a long run can be told apart from a hung one."""
+    def note(step: str):
+        e = int(time.monotonic() - t0)
+        print(f"  [{e // 60:2d}:{e % 60:02d}] {step}", flush=True)
+
+    note(STEPS["1"])  # Yosys runs first, before ORFS prints its first stage line
+    shown = {"1"}
+    with open(WORK / "flow.log", "w") as log:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, text=True,
+                             errors="replace")
+        for line in p.stdout:
+            log.write(line)
+            m = STAGE.match(line)
+            if m and m.group(1) not in shown:
+                shown.add(m.group(1))
+                note(STEPS.get(m.group(1), f"stage {m.group(1)}"))
+        p.wait()
+    return subprocess.CompletedProcess(cmd, p.returncode)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="synth", description=__doc__.split("\n\n")[0])
     ap.add_argument("module")
@@ -125,10 +153,8 @@ def main(argv=None) -> int:
               f"{len(files)} source file(s)\n  work: {os.environ.get('BANKSIDE_WORK', WORK)}", flush=True)
         env = {**os.environ, "BANKSIDE_CLOCK_PS": str(clock)}
         t0 = time.monotonic()
-        with open(WORK / "flow.log", "w") as log:
-            p = subprocess.run(["bash", "-c", f"source {ORFS}/env.sh >/dev/null 2>&1 && "
-                                f"make -C {ORFS}/flow DESIGN_CONFIG={cfg} WORK_HOME={WORK} {target}"],
-                               stdout=log, stderr=subprocess.STDOUT, env=env)
+        p = run_flow(["bash", "-c", f"source {ORFS}/env.sh >/dev/null 2>&1 && "
+                      f"make -C {ORFS}/flow DESIGN_CONFIG={cfg} WORK_HOME={WORK} {target}"], env, t0)
         secs = time.monotonic() - t0
         if p.returncode:
             tail = "\n".join((WORK / "flow.log").read_text(errors="replace").splitlines()[-30:])

@@ -59,8 +59,21 @@ call pulls the image (6.8 GB, several minutes). Don't call `yosys`,
 - **`--quick`** while you work: synthesis and a timing estimate before
   placement (no wire delays). About a minute. It prints the numbers and saves
   nothing.
-- **The full flow** for a PR: placement, clock tree, routing, reports. A few
-  minutes for a unit, longer for big modules. It writes `syn/ppa.yaml`.
+- **The full flow** for a PR: placement, clock tree, routing, reports. About
+  7 minutes for fp16_add, longer for big modules; routing is the longest step.
+  It writes `syn/ppa.yaml`.
+
+Both print a line as each step starts, with the time since the start, so a
+long step isn't mistaken for a hang:
+
+```
+  [ 0:00] synthesis
+  [ 0:42] floorplan
+  [ 1:19] placement
+  [ 1:55] clock tree
+  [ 2:25] routing
+  [ 6:29] final reports
+```
 
 **Commit the RTL first.** A number must come from committed RTL, so anyone can
 reproduce it. `ppa.yaml` records the commit, and `clean: false` if the RTL,
@@ -114,6 +127,26 @@ drc_violations: 0
 In the PR and the module's `syn/README.md`: area, delay or slack and fmax,
 the clock, the commit and the ORFS version (all from `ppa.yaml`), and what
 they compare against.
+
+## Warnings you can ignore
+
+ORFS prints these on every bankside run. They aren't findings; don't report
+them. Any other warning, or one of these in a form not described here, is
+worth reading.
+
+| Warning | Why it's harmless |
+|---|---|
+| `CTS-0082`, `CTS-0083` "no clock nets" | A combinational module has no clock to build a tree for. On a module with a `clk` port it **is** a problem. |
+| `STA-0450` "virtual clock core_clock can not be propagated" | The combinational timing clock is virtual on purpose: it has no net. |
+| `PDN-1051` "no instances found for grid CORE_macro_grid_1" | The power grid for macros (memories); bankside's units have none. |
+| `GRT-0246` "no diode with LEF class CORE ANTENNACELL" | ASAP7 has no antenna diode cells. Antenna problems would still show in `drc_violations`. |
+| `RSZ-0104` "net `_1050_` only has one pin" | The spare output of a half-adder cell (`HAxp5` has a sum and a carry; only one is used). Harmless on a generated `_NNNN_` net; on a net with an RTL name, check it: it may be a result nothing uses. |
+| `EST-0027` "no estimated parasitics" | Timing before placement uses wire-load models: expected in `--quick` and early steps. |
+| `IFP-0028`, `ODB-1220` "snapped", "rounded" | Coordinates rounded to the manufacturing grid. |
+| `STA-2403` "propagated activity limited" | Part of the default power guess, which is only an indication anyway. |
+
+For a combinational module, the min-delay (hold) slack in
+`reports/.../6_finish.rpt` means nothing: there are no registers to hold.
 
 ## When something goes wrong
 
