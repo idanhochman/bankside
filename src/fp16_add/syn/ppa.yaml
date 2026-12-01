@@ -1,0 +1,30 @@
+# Written by .claude/skills/synth/scripts/synth. Don't edit.
+# power_mw.activity default: OpenSTA's guess (inputs toggle on 10% of cycles), not a simulation.
+module: fp16_add
+toplevel: fp16_add
+flow: full
+commit: 935f7e5
+clean: true
+orfs: 26Q4-615-g8ba54e723
+platform: asap7
+kind: combinational
+clock_ps: 3333
+constraint: common
+settings: common
+area_um2:
+  cells_after_synth: 110.7
+  cells: 114.0
+  die: 347.3
+cells:
+  after_synth: 1057
+  total: 1170
+  flops: 0
+  timing_buffers: 50
+timing:
+  setup_slack_ps: 1900.2
+  delay_ps: 1432.8
+power_mw:
+  total: 0.087
+  activity: default
+drc_violations: 0
+runtime_s: 411
