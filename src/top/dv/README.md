@@ -510,7 +510,8 @@ Code coverage (line, branch, toggle) is collected through opendv as well.
 
   **opendv support.** From opendv 0.1.0 on, the yaml's `sim.plusargs`
   reach the simulator and the run's seed reaches Verilator, as confirmed by
-  the maintainer. bankside pins 0.1.2. The root `opendv.yaml` sets
+  the maintainer. The check below was done at 0.1.2; bankside now pins
+  0.1.4. The root `opendv.yaml` sets
   `--x-initial unique` and `+verilator+rand+reset+2` for every target, and
   opendv passes the seed itself. A DV check at 0.1.2 (#73, a throwaway
   stub with a 32-bit register never written, read at 1 ns with no clock
