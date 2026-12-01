@@ -95,6 +95,10 @@ failing.
 
 ## Results
 
+The sign-off regression, 20 seeds per test on both targets, is on
+[regression.md](regression.md) (#74). Below is #86's first run of the
+tests on the RTL, 8 seeds, kept for the record.
+
 ```
 src/common/util/opendv regress fp16_mul fp16_mul_wide --master-seed 86
 ```

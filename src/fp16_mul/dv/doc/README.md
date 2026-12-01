@@ -9,13 +9,9 @@ the command that produced it.
 |---|---|
 | [worked_cases.md](worked_cases.md) | `test_worked_cases` on the RTL; the oracle's self-check with no RTL; a flipped expected bit and a 0x7E01 NaN both caught, and why a NaN-class match isn't enough |
 | [wide_harness.md](wide_harness.md) | the `fp16_mul_wide` target and its five structured-set tests; a toy trace of the lane packing and per-lane check; a wrapper with two lanes swapped caught |
-| [sweeps.md](sweeps.md) | `test_sweep` and `test_swapped`; the stimulus self-check tripped by a uniform sweep; the regression of both targets and the sweep's coverage totals |
+| [sweeps.md](sweeps.md) | `test_sweep` and `test_swapped`; the stimulus self-check tripped by a uniform sweep; #86's first 8-seed regression |
 | [ports_lint.md](ports_lint.md) | [FMUL-1] by `opendv lint fp16_mul_wide` and `test_ports`; stubs with an extra, narrower or reversed port caught; a parameter not caught |
-
-`test_class_matrix`, `test_ties` and `test_no_state` have no page of their
-own yet: each is a fixed set applied and checked like the worked cases
-(same harness, same check), with its own extra check described in its
-docstring and the testplan. Their results are in the regression on
-[sweeps.md](sweeps.md#results).
+| [directed_sets.md](directed_sets.md) | `test_class_matrix`, `test_ties` and `test_no_state` on the RTL; a wrong expected class, a ties-away stub and a latch stub caught, each by the test's check that doesn't use NumPy; lint and latches |
+| [regression.md](regression.md) | the 20-seed sign-off regression of both targets (#74), the sweep's coverage totals, the rates on the RTL and the sizes chosen |
 
 [FMUL-1]: ../../doc/README.md#ports

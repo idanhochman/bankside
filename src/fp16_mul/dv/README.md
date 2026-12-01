@@ -8,8 +8,10 @@ carries out VER-4 for the multiplier. It says what each test applies, what it
 compares against, how many vectors it runs and why. The tests and the oracle
 environment are written to this plan in #86, and run against the RTL in #74.
 #86 ran them once on the merged RTL, to check that they work: all pass
-([`doc/sweeps.md`](doc/sweeps.md#results)). #74 owns the RTL regression and
-its review page.
+([`doc/sweeps.md`](doc/sweeps.md#results)). #74 ran the sign-off regression,
+20 seeds per test on both targets: 240 of 240 runs pass
+([`doc/regression.md`](doc/regression.md)). The Status column below is from
+that run.
 
 Every requirement ID in `../doc/` appears in [Requirement
 coverage](#requirement-coverage), with the tests that check it. A requirement
@@ -36,18 +38,18 @@ with no test is listed as uncovered, with the reason.
 
 | Requirement | What it asks | Test(s) | Status |
 |---|---|---|---|
-| [FMUL-1] | ports `a`, `b`, `p`, 16 bits each; no clock, reset, enable, mode or flag port; no parameters | `test_ports`; `opendv lint fp16_mul_wide` (an extra, missing, mis-sized or mis-directed port fails it, [Harness](#harness)) | planned. **No parameters** is uncovered: the lint check doesn't catch a parameter (confirmed on a stub), and cocotb shows a parameter and an internal `localparam` alike, as a constant handle, so a test can't tell them apart. Design review checks it; `test_ports` logs any constant handles it finds |
+| [FMUL-1] | ports `a`, `b`, `p`, 16 bits each; no clock, reset, enable, mode or flag port; no parameters | `test_ports`; `opendv lint fp16_mul_wide` (an extra, missing, mis-sized or mis-directed port fails it, [Harness](#harness)) | **pass**: `test_ports` 20/20, lint of both targets clean (20 seeds, [regression](doc/regression.md)). **No parameters** is uncovered: the lint check doesn't catch a parameter (confirmed on a stub), and cocotb shows a parameter and an internal `localparam` alike, as a constant handle, so a test can't tell them apart. Design review checks it; `test_ports` logs any constant handles it finds |
 | [FMUL-2] | 16 instances `g_lane[l].u_mul` in `pcu_datapath`, lane slicing | none here | **uncovered here**: the parent's connection. The `pcu_datapath` unit testplan (M4) and VER-16 at `top` check it |
-| [FMUL-3] | `p` is a function of `a` and `b` alone: no state, latch or memory; no X/Z out for 2-state inputs | `test_no_state`; every test checks its first vector at power-up and applies its vectors in an order shuffled by the seed; the `opendv lint` gate, where an inferred latch should be a LATCH warning (not yet tried on a stub) | planned. **The X/Z part is uncovered**: Verilator is 2-state, so no simulation here can show an X or Z |
-| [FMUL-4] | five operand classes, by bits alone; no flush to zero; sNaN and qNaN alike | `test_class_matrix`, `test_subnormals`, `test_nan_classes` | planned |
-| [FMUL-5] | result by operand class, both orders | `test_class_matrix`, `test_specials`, `test_worked_cases` (#30 to #43) | planned |
-| [FMUL-6] | sign is `a[15]` XOR `b[15]` on every non-NaN result; NaN sign 0 | `test_class_matrix` (every class pair, all four sign combinations), `test_worked_cases` (#3, #13, #27, #30 to #34, #36, #40), every oracle comparison (bit for bit) | planned |
-| [FMUL-7] | the exact product rounded once, RNE, subnormals, overflow at 65520 | `test_worked_cases` (#1 to #29), `test_ties`, `test_bounds`, `test_exponent_grid`, `test_subnormals`, `test_sweep` | planned |
-| [FMUL-8] | every NaN result is exactly 0x7E00 | `test_nan_classes`, `test_specials`, `test_worked_cases` (#37 to #43); the [NaN rule](#the-nan-comparison) in every comparison | planned |
-| [FMUL-9] | no flags or other outputs | `test_ports` and the lint check (`p` is the only output). That the result follows from [FMUL-7] alone is shown by every result check | planned |
-| [FMUL-10] | `p(a, b)` = `p(b, a)` bit for bit, NaN included | `test_swapped` (no oracle: the two results compared with each other); `test_worked_cases` #42 against #43, and every row run swapped; `test_specials` runs both orders | planned |
-| [FMUL-11] | combinational, one stage; paths `a`, `b` to `p` only; S3 timing | Every test reads `p` with no clock anywhere (none exists, [FMUL-1]); `test_no_state` | partly planned. **The delay is uncovered here**: it belongs to the M2 synthesis run on ASAP7 (designer, `syn/`) and to [DP-17]'s S3 path in `pcu_datapath` |
-| [VER-4] | unit verified alone against NumPy `float16`: directed specials, a weighted random sweep, NaNs bit-exact against 0x7E00, every NaN operand class | all tests below | planned. VER-4's Inf − Inf case is `fp16_add`'s |
+| [FMUL-3] | `p` is a function of `a` and `b` alone: no state, latch or memory; no X/Z out for 2-state inputs | `test_no_state`; every test checks its first vector at power-up and applies its vectors in an order shuffled by the seed; the `opendv lint` gate, where an inferred latch is a LATCH warning (tried on stubs in #74: a latch inferred in `always_comb` fails lint; a declared `always_latch` passes lint and `test_no_state` catches it, [directed sets](doc/directed_sets.md#test_no_state-a-latch)) | **pass**: `test_no_state` 20/20, and the power-up first vector of all 240 runs (20 seeds, [regression](doc/regression.md)). **The X/Z part is uncovered**: Verilator is 2-state, so no simulation here can show an X or Z |
+| [FMUL-4] | five operand classes, by bits alone; no flush to zero; sNaN and qNaN alike | `test_class_matrix`, `test_subnormals`, `test_nan_classes` | **pass**, 20/20 each (20 seeds, [regression](doc/regression.md)) |
+| [FMUL-5] | result by operand class, both orders | `test_class_matrix`, `test_specials`, `test_worked_cases` (#30 to #43) | **pass**, 20/20 each (20 seeds, [regression](doc/regression.md)) |
+| [FMUL-6] | sign is `a[15]` XOR `b[15]` on every non-NaN result; NaN sign 0 | `test_class_matrix` (every class pair, all four sign combinations), `test_worked_cases` (#3, #13, #27, #30 to #34, #36, #40), every oracle comparison (bit for bit) | **pass**: every test 20/20 (20 seeds, [regression](doc/regression.md)) |
+| [FMUL-7] | the exact product rounded once, RNE, subnormals, overflow at 65520 | `test_worked_cases` (#1 to #29), `test_ties`, `test_bounds`, `test_exponent_grid`, `test_subnormals`, `test_sweep` | **pass**, 20/20 each; 5.2M sweep pairs (20 seeds, [regression](doc/regression.md)) |
+| [FMUL-8] | every NaN result is exactly 0x7E00 | `test_nan_classes`, `test_specials`, `test_worked_cases` (#37 to #43); the [NaN rule](#the-nan-comparison) in every comparison | **pass**, 20/20 each (20 seeds, [regression](doc/regression.md)) |
+| [FMUL-9] | no flags or other outputs | `test_ports` and the lint check (`p` is the only output). That the result follows from [FMUL-7] alone is shown by every result check | **pass**: `test_ports` 20/20, lint clean (20 seeds, [regression](doc/regression.md)) |
+| [FMUL-10] | `p(a, b)` = `p(b, a)` bit for bit, NaN included | `test_swapped` (no oracle: the two results compared with each other); `test_worked_cases` #42 against #43, and every row run swapped; `test_specials` runs both orders | **pass**: `test_swapped` 20/20, 2.6M pairs both ways (20 seeds, [regression](doc/regression.md)) |
+| [FMUL-11] | combinational, one stage; paths `a`, `b` to `p` only; S3 timing | Every test reads `p` with no clock anywhere (none exists, [FMUL-1]); `test_no_state` | **pass** for what simulation can show: no clock, `test_no_state` 20/20 (20 seeds, [regression](doc/regression.md)). **The delay is uncovered here**: it belongs to the M2 synthesis run on ASAP7 (designer, `syn/`) and to [DP-17]'s S3 path in `pcu_datapath` |
+| [VER-4] | unit verified alone against NumPy `float16`: directed specials, a weighted random sweep, NaNs bit-exact against 0x7E00, every NaN operand class | all tests below | **pass** for `fp16_mul`: all 12 tests, 20/20 each (20 seeds, [regression](doc/regression.md)). VER-4's Inf − Inf case is `fp16_add`'s |
 
 ## Harness
 
@@ -71,9 +73,12 @@ with `fp16_mul`'s port shape (`p = a ^ b`), not the bankside RTL. Its results:
 - `regress` runs each cocotb test function in a module as its own test, in its
   own process.
 
-These rates come from a stub. The real multiplier costs more per evaluation.
-#74 measures the rates on the RTL and may change the lane count. That would
-change run times only, not which pairs are covered.
+These rates come from a stub. Measured on the RTL in #74, with no waves:
+11000 vectors/s on the single-lane toplevel and 280000 pairs/s on the
+1024-lane wrapper, about 25 times as fast
+([`doc/regression.md`](doc/regression.md#rates-on-the-rtl-and-the-sizes-chosen)).
+The lane count stays at 1024: the wide runs take 6 to 37 s each, mostly
+start-up and the oracle, so more lanes would save only seconds.
 
 **Two opendv targets**, both instantiating the designer's `rtl/fp16_mul.f`:
 
@@ -192,16 +197,17 @@ still replays from its seed. Pair counts are ordered pairs (one vector each).
 
 ## Sweeps
 
-| Test | Target | Per seed | Per default regression (8 seeds) | Estimated time per seed |
+| Test | Target | Per seed | Per default regression (20 seeds) | Time per seed, measured on the RTL in #74 |
 |---|---|---|---|---|
-| `test_sweep` | `fp16_mul` | 2¹⁸ = 262144 weighted random pairs | 2.1M | about 20 s (measured on the RTL in #86: 37 s, 25 s of it simulation) |
-| `test_swapped` | `fp16_mul` | 2¹⁷ = 131072 weighted random pairs, each applied as (`a`, `b`) and then (`b`, `a`): 262144 vectors | 1.0M pairs | about 20 s (measured: 28 s) |
+| `test_sweep` | `fp16_mul` | 2¹⁸ = 262144 weighted random pairs | 5.2M | 44 to 69 s, mean 58 s, about 24 s of it simulation |
+| `test_swapped` | `fp16_mul` | 2¹⁷ = 131072 weighted random pairs, each applied as (`a`, `b`) and then (`b`, `a`): 262144 vectors | 2.6M pairs | 29 to 33 s |
 
-Time estimates are from the stub rates under [Harness](#harness). A full
-default regression of both targets, the structured sets included, is then
-about 10 minutes of CPU, plus the builds. Measured in #86 on the RTL: 96
-runs in 360 s on 4 workers, about 24 minutes of CPU, the wide tests 15 to
-30 s each.
+Both targets default to 20 seeds per test (`seeds: 20` in their
+`opendv.yaml`, #74) and a 10-minute run limit. The default regression of
+both targets, the structured sets included, is 240 runs: measured in #74,
+999 s on 4 workers, about 65 minutes of run time added over the runs
+([`doc/regression.md`](doc/regression.md)). The sizes above were kept in #74,
+with the reasons on that page.
 
 **`test_sweep`, weighted random.** Each operand is drawn by class, with these
 weights:
@@ -274,10 +280,12 @@ match too (both 0x7E00). The two results are also checked against the oracle.
   (`tests/test_ties.py` holds `test_ties`). That way `opendv targets`, `run`
   and `regress` all show the same names.
 
-## Review pages (in #86)
+## Review pages
 
-Started in #86, in [`doc/`](doc/README.md): `worked_cases.md`,
-`wide_harness.md`, `sweeps.md` and `ports_lint.md`.
+In [`doc/`](doc/README.md): `worked_cases.md`, `wide_harness.md`, `sweeps.md`
+and `ports_lint.md` (#86); `directed_sets.md` (`test_class_matrix`,
+`test_ties`, `test_no_state`) and `regression.md`, the sign-off regression
+(#74).
 
 Pages go in `dv/doc/`, with GTKWave images and markers (the waves skill). Each
 page shows a run where the check fails on purpose.
@@ -288,14 +296,16 @@ page shows a run where the check fails on purpose.
 | the wide harness | a toy trace: 4 pairs, the lanes they land in for a seed, the packed integers, the oracle and the per-lane check | a stub wrapper with two lanes swapped |
 | sweeps | the weighted draws and the class-count self-check | uniform draws with no constructed pairs trip the class-count check |
 | ports and lint | `opendv lint fp16_mul_wide` on the RTL, and on throwaway stubs with an extra port, a 15-bit `p` and an inverted direction | the three stubs |
+| directed sets | the first vectors of `test_class_matrix`, `test_ties` and `test_no_state`, the power-up vector marked | a wrong expected class (0 × Inf as Inf); a stub that rounds ties away from zero; a stub with a latch, each caught by the test's check that doesn't use NumPy |
+| regression | the 20-seed regression of both targets, the sweep's coverage totals, the rates on the RTL | none: the pages above show each check failing |
 
 ## Not covered, or not yet verified
 
 - [FMUL-3]'s X/Z clause, [FMUL-1]'s "no parameters" and [FMUL-11]'s delay are
   uncovered here, as the table above says. [FMUL-2] belongs to the parent.
-- The tests are written (#86) and pass once on the merged RTL; #74 runs and
-  records the RTL regression. The run times in "Sweeps" are stub estimates,
-  with the #86 measurements beside them.
+- The tests pass the 20-seed regression on the merged RTL (#74). They are
+  as written in #86; the seeds and the sweep sizes are the only knobs, and
+  `--seeds N` or `+N=<pairs>` scales them without a change to the tests.
 - An RTL-against-ANEMOS check isn't run at unit level. The spec ran ANEMOS's
   `half` on all 2³² pairs and found it equal to NumPy on every non-NaN result
   ([ANEMOS compared](../doc/README.md#anemos-compared)), so a full pass
