@@ -7,7 +7,9 @@ with [`fmul_check.out`](../doc/examples/fmul_check.out)) and from [VER-4]. It
 carries out VER-4 for the multiplier. It says what each test applies, what it
 compares against, how many vectors it runs and why. The tests and the oracle
 environment are written to this plan in #86, and run against the RTL in #74.
-Until then nothing below has run against the RTL.
+#86 ran them once on the merged RTL, to check that they work: all pass
+([`doc/sweeps.md`](doc/sweeps.md#results)). #74 owns the RTL regression and
+its review page.
 
 Every requirement ID in `../doc/` appears in [Requirement
 coverage](#requirement-coverage), with the tests that check it. A requirement
@@ -124,8 +126,10 @@ The same throwaway run linted such a wrapper around deliberately wrong stubs
 - **A second expected value on the worked cases.** `test_worked_cases`
   compares `p` both with the oracle and with the literal `p` column of the
   spec's table, so an oracle fault can't pass on those rows.
-- **Oracle self-check, with no RTL** (#86): a script in `dv/env/`, run with
-  plain Python and no simulator, checks:
+- **Oracle self-check, with no RTL** (#86): `dv/env/selfcheck.py`, run with
+  plain Python and no simulator
+  (`.venv/bin/python src/fp16_mul/dv/env/selfcheck.py` from the repo root),
+  checks:
   - the oracle against the 43 worked cases: their `p` column, with the NaN
     rule, and their NumPy column, raw bits included, so the image's NumPy
     behaves like the one the spec used;
@@ -190,12 +194,14 @@ still replays from its seed. Pair counts are ordered pairs (one vector each).
 
 | Test | Target | Per seed | Per default regression (8 seeds) | Estimated time per seed |
 |---|---|---|---|---|
-| `test_sweep` | `fp16_mul` | 2¹⁸ = 262144 weighted random pairs | 2.1M | about 20 s |
-| `test_swapped` | `fp16_mul` | 2¹⁷ = 131072 weighted random pairs, each applied as (`a`, `b`) and then (`b`, `a`): 262144 vectors | 1.0M pairs | about 20 s |
+| `test_sweep` | `fp16_mul` | 2¹⁸ = 262144 weighted random pairs | 2.1M | about 20 s (measured on the RTL in #86: 37 s, 25 s of it simulation) |
+| `test_swapped` | `fp16_mul` | 2¹⁷ = 131072 weighted random pairs, each applied as (`a`, `b`) and then (`b`, `a`): 262144 vectors | 1.0M pairs | about 20 s (measured: 28 s) |
 
 Time estimates are from the stub rates under [Harness](#harness). A full
 default regression of both targets, the structured sets included, is then
-about 10 minutes of CPU, plus the builds.
+about 10 minutes of CPU, plus the builds. Measured in #86 on the RTL: 96
+runs in 360 s on 4 workers, about 24 minutes of CPU, the wide tests 15 to
+30 s each.
 
 **`test_sweep`, weighted random.** Each operand is drawn by class, with these
 weights:
@@ -212,13 +218,25 @@ Then 20% of the pairs are replaced by a constructed pair. The `a` is a random
 finite non-zero operand. The `b` is one of the 4 patterns nearest 65520/`a`,
 2⁻¹⁴/`a` or 2⁻²⁵/`a` (C4's construction, around a random `a`), or the pair is
 a tie from `test_ties`' families, with `a`'s exponent moved by a random amount
-where the product stays a tie. The uniform 20% keeps every pattern possible,
+where the product stays a tie (where no move keeps it a tie, the tie is used
+as it is). Half of the constructed pairs are bounds and half are ties, and
+every operand of the 10% edge draw and of a constructed pair gets a random
+sign. The uniform 20% keeps every pattern possible,
 so the weighting can't exclude anything.
 
 The test also checks its own stimulus. It fails if fewer than 1% of its results
 fall in any of the five classes (zero, subnormal, normal, Inf, NaN), or in
 either sign of each non-NaN class, or if fewer than 0.5% of its pairs are exact
-ties. So the weighting can't drift until a class goes unseen.
+ties. So the weighting can't drift until a class goes unseen. The floors are
+on the results, not the operands: dropping the subnormal operand draw alone
+doesn't trip them, since normal × normal products still give subnormal
+results; drawing every operand uniformly, with no constructed pairs, does
+(±0 results and ties fall below their floors).
+
+The sweep also counts its results in coverage bins (`dv/env/fmul_coverage.py`,
+written to `coverage.yml`): each class and sign of the result, and ties
+rounded up and down. `regress` adds them over the seeds, so a regression
+reports how many of each it checked.
 
 **`test_swapped`** ([FMUL-10]): the same draws. Each pair is applied in both
 orders, and the two `p` are compared with each other, bit for bit and with no
@@ -258,6 +276,9 @@ match too (both 0x7E00). The two results are also checked against the oracle.
 
 ## Review pages (in #86)
 
+Started in #86, in [`doc/`](doc/README.md): `worked_cases.md`,
+`wide_harness.md`, `sweeps.md` and `ports_lint.md`.
+
 Pages go in `dv/doc/`, with GTKWave images and markers (the waves skill). Each
 page shows a run where the check fails on purpose.
 
@@ -265,23 +286,27 @@ page shows a run where the check fails on purpose.
 |---|---|---|
 | worked cases and the NaN rule | a few worked cases (#5, #11, #21, #37, #39) on `a`, `b` and `p`, with markers on each vector and its check | one expected bit flipped in a copy of the table; the NaN rule loosened to a class match, then a stub that gives 0x7E01 for #39 is caught by the real rule |
 | the wide harness | a toy trace: 4 pairs, the lanes they land in for a seed, the packed integers, the oracle and the per-lane check | a stub wrapper with two lanes swapped |
-| sweeps | the weighted draws and the class-count self-check | a weighting that removes subnormals trips the class-count check |
+| sweeps | the weighted draws and the class-count self-check | uniform draws with no constructed pairs trip the class-count check |
 | ports and lint | `opendv lint fp16_mul_wide` on the RTL, and on throwaway stubs with an extra port, a 15-bit `p` and an inverted direction | the three stubs |
 
 ## Not covered, or not yet verified
 
 - [FMUL-3]'s X/Z clause, [FMUL-1]'s "no parameters" and [FMUL-11]'s delay are
   uncovered here, as the table above says. [FMUL-2] belongs to the parent.
-- Everything in this plan is unverified until #86 writes it and #74 runs it.
-  The run times are estimates from a stub.
+- The tests are written (#86) and pass once on the merged RTL; #74 runs and
+  records the RTL regression. The run times in "Sweeps" are stub estimates,
+  with the #86 measurements beside them.
 - An RTL-against-ANEMOS check isn't run at unit level. The spec ran ANEMOS's
   `half` on all 2³² pairs and found it equal to NumPy on every non-NaN result
   ([ANEMOS compared](../doc/README.md#anemos-compared)), so a full pass
   against NumPy implies agreement with ANEMOS outside NaN bits. VER-2 compares
   them at kernel level.
 
-- `env/`: the verification environment (the oracle and its self-check, the
-  stimulus builders).
+- `env/`: the verification environment: the oracle (`fp16.py`), its
+  self-check (`selfcheck.py`), the spec's tables read from its text
+  (`spec_tables.py`), the stimulus builders (`stimulus.py`), the cocotb
+  harness (`harness.py`) and the sweep's coverage bins (`fmul_coverage.py`).
 - `tests/`: the cocotb tests on the `fp16_mul` target.
-- `wide/`: the `fp16_mul_wide` target (the wrapper and its tests).
+- `wide/`: the `fp16_mul_wide` target (`opendv.yaml`, the wrapper
+  `fp16_mul_wide.sv`, its filelist, and its tests in `wide/tests/`).
 - `doc/`: review pages.
