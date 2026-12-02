@@ -1,0 +1,11 @@
+dump: sim/fp16_add_wide/test_ties/build_1/dump.fst
+run: src/common/util/opendv run fp16_add_wide:test_ties --seed 5
+signals:
+  - fp16_add_wide.g_lane[232].u_add.a
+  - fp16_add_wide.g_lane[232].u_add.b
+  - fp16_add_wide.g_lane[232].u_add.s
+from: 1393ns
+to: 1399ns
+markers:
+  - {at: 1396ns, label: "tie"}
+width: 1200

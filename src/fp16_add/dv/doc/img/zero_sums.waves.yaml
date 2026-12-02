@@ -1,0 +1,13 @@
+dump: sim/fp16_add/test_zero_sums/build_1/dump.fst
+run: src/common/util/opendv run fp16_add:test_zero_sums --seed 5
+signals:
+  - fp16_add.a
+  - fp16_add.b
+  - fp16_add.s
+from: 36026ns
+to: 36034ns
+markers:
+  - {at: 36027ns, label: "-x + x"}
+  - {at: 36030ns, label: "-0 + -0"}
+  - {at: 36031ns, label: "-x + x"}
+width: 1200

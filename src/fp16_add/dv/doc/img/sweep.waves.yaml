@@ -1,0 +1,13 @@
+dump: sim/fp16_add/test_sweep/build_1/dump.fst
+run: src/common/util/opendv run fp16_add:test_sweep --seed 5
+signals:
+  - fp16_add.a
+  - fp16_add.b
+  - fp16_add.s
+from: 0ns
+to: 13ns
+markers:
+  - {at: 5ns, label: "-Inf"}
+  - {at: 8ns, label: "65504"}
+  - {at: 12ns, label: "subn"}
+width: 1400
