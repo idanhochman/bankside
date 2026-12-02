@@ -377,26 +377,42 @@ is DV's.
 
 ## Synthesis
 
-The full-flow PPA is task #76. A quick run (synthesis and timing before
-placement, no wires) on this RTL gave 110.7 µm² of cells (1057 cells) and a
-delay of 1176.5 ps from `a`/`b` to `s` at the 3333 ps clock (ORFS
-`26Q4-615-g8ba54e723`, ASAP7). It was run on the uncommitted working copy of
-the RTL that was then committed unchanged as `aa5ffd3`, so it is an estimate
-only: the numbers to quote will be #76's `syn/ppa.yaml`. For scale, fp16_mul's
-quick run gave 1018 ps and its full flow 1239 ps. [FADD-11]'s budget is the
-period less the S4/S5 register, the write-port select, `grf_b`'s
-write-through multiplexer and the choice of *r*; it is checked when
-`pcu_datapath` is synthesized.
+The full flow (placement, clock tree, routing, finish), ORFS
+`26Q4-615-g8ba54e723`, ASAP7, 3333 ps, from
+[`syn/ppa.yaml`](../../syn/ppa.yaml) at commit `935f7e5` (`clean: true`). The
+RTL is unchanged since `aa5ffd3`, the commit the examples above ran on.
 
 ```
-.claude/skills/synth/scripts/synth fp16_add --quick
+.claude/skills/synth/scripts/synth fp16_add
 ```
+
+| Measure | Full flow (`ppa.yaml`) | Quick run of #75, no wires, `clean: false` |
+|---|---|---|
+| Area | 114.0 µm² (placed and routed) | 110.7 µm² |
+| Cells | 1170 (50 timing buffers) | 1057 |
+| Delay, `a`/`b` → `s` | 1432.8 ps | 1176.5 ps |
+| DRC violations | 0 | n/a |
+
+The full-flow numbers are the ones to quote. The quick run is an estimate
+only: it ran on the uncommitted working copy that was then committed
+unchanged as `aa5ffd3`, so it recorded `clean: false`. It is kept to show what
+placement and routing add (256 ps of wire and buffer delay). The worst path
+runs `b[11]` → the subnormal test → `d` → alignment shift → add → `lz` and
+normalise → round → `s[3]`, the datapath of Figure 1 in series. Power
+(0.087 mW) is OpenSTA's default-activity guess, an indication only.
+
+[FADD-11] sets no figure: the adder gets the period less the S4/S5 register,
+`top`'s write-port select, `grf_b`'s write-through multiplexer and the choice
+of *r*. 1433 ps (43% of the period) leaves 1900 ps for those, which doesn't
+plainly fail, so nothing was filed. The whole loop is checked when
+`pcu_datapath` is synthesized. The details are in
+[`syn/README.md`](../../syn/README.md).
 
 ## Choices
 
 | Choice | Options weighed | Chosen |
 |---|---|---|
-| Datapath | (a) single path, the spec's informative steps; (b) dual path (near and far), shorter in the worst case but about twice the shifters and adders; (c) a leading-zero anticipator beside the add | (a) **[bankside]**: smallest and easiest to check; the quick-run delay is about a third of the period. (b) or (c) only if #76 or the `pcu_datapath` loop shows it short of time |
+| Datapath | (a) single path, the spec's informative steps; (b) dual path (near and far), shorter in the worst case but about twice the shifters and adders; (c) a leading-zero anticipator beside the add | (a) **[bankside]**: smallest and easiest to check; the quick-run delay is about a third of the period. (b) or (c) only if the `pcu_datapath` loop shows it short of time (#76's full flow: 1433 ps, 43% of the period) |
 | Order compare | (a) compare `a[14:0]` and `b[14:0]`, form both exponent differences in parallel; (b) compare, then subtract the selected exponents | (a) **[bankside]**: the two 5-bit subtractors run beside the 15-bit compare instead of after it. Not measured against (b) |
 | Zero operand | (a) no case: the datapath returns *x* exactly when *y* = 0; (b) an explicit mux case | (a) **[bankside]**: no logic for it, shown in `example_zero_operand` and the sweep's 2 × 65536 pairs with ±0. Zero + zero does need a case, for the sign of [FADD-6] |
 | Alignment shift cap | 14 places (all of `my · 8` gone) | **[bankside]**, as the spec's step 2 |
