@@ -40,7 +40,8 @@ spec prints in `fmul_check.out`.
 ## Toy example
 
 [`wide_toy.py`](wide_toy.py) runs four pairs through the same code the tests
-use (`env/lanes.py` and `env/fp16.py`). The tests do this with 1024 lanes
+use ([`lanes.py`](../../../common/dv/env/lanes.py), shared with fp16_add
+since #87, and `env/fp16.py`). The tests do this with 1024 lanes
 and thousands of steps; here one step carries four pairs and 1020 lanes of
 0 × 0. The `p` is made up: the expected values with lanes 1 and 2 crossed,
 what a wrapper with two lanes swapped would give.

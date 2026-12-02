@@ -6,7 +6,8 @@ NumPy arrays of uint16 bit patterns, so a whole stimulus set is one call.
 
 - `oracle(a, b)`: the expected `p`, NumPy float16 rounded once, with every
   NaN replaced by 0x7E00 ([FMUL-8], [TOP-FP-6]), and NumPy's raw bits.
-- `classify(x)`: the operand or result class of [FMUL-4].
+- `classify(x)`: the operand or result class of [FMUL-4] (shared, from
+  src/common/dv/env/fp16_bits.py).
 - `exact_tie(a, b)`: whether the exact product is a rounding tie, computed on
   integers, independently of NumPy (used to build and to count ties).
 - `fmul5_class(a, b)`: the result's class and sign straight from the [FMUL-5]
@@ -14,32 +15,13 @@ NumPy arrays of uint16 bit patterns, so a whole stimulus set is one call.
 """
 import numpy as np
 
-CANON_NAN = 0x7E00           # [FMUL-8]
+# The bit-pattern helpers and the NaN rule are shared with fp16_add
+# (src/common/dv/env/fp16_bits.py); re-exported here for the tests.
+from fp16_bits import (CANON_NAN, CLASS_NAMES, INF, NAN, NORMAL, SUBNORMAL,  # noqa: F401
+                       ZERO, class_counts, classify, fields, is_nan, nan_rule,
+                       u16, value)
+
 OVERFLOW = 65520.0           # [FMUL-7]: |v| >= 65520 rounds to Inf
-
-ZERO, SUBNORMAL, NORMAL, INF, NAN = range(5)
-CLASS_NAMES = ["zero", "subnormal", "normal", "Inf", "NaN"]
-
-
-def u16(x):
-    """Any int or sequence of ints as a contiguous uint16 array."""
-    return np.ascontiguousarray(np.asarray(x, dtype=np.int64) & 0xFFFF, dtype=np.uint16)
-
-
-def fields(x):
-    x = u16(x).astype(np.int64)
-    return x >> 15, (x >> 10) & 0x1F, x & 0x3FF
-
-
-def classify(x):
-    """[FMUL-4]: zero, subnormal, normal, Inf or NaN, by the bits alone."""
-    _, e, m = fields(x)
-    return np.select([(e == 0) & (m == 0), e == 0, e < 31, m == 0],
-                     [ZERO, SUBNORMAL, NORMAL, INF], NAN).astype(np.int64)
-
-
-def is_nan(x):
-    return classify(x) == NAN
 
 
 def numpy_product(a, b):
@@ -51,13 +33,7 @@ def numpy_product(a, b):
 def oracle(a, b):
     """Return (expected, raw): raw is NumPy's bits, expected has NaN -> 0x7E00."""
     raw = numpy_product(a, b)
-    expected = np.where(is_nan(raw), np.uint16(CANON_NAN), raw).astype(np.uint16)
-    return expected, raw
-
-
-def value(x):
-    """The exact value of each finite pattern, as float64 (exact for binary16)."""
-    return u16(x).view(np.float16).astype(np.float64)
+    return nan_rule(raw), raw
 
 
 def exact_product(a, b):
@@ -117,12 +93,6 @@ def fmul5_class(a, b):
         [NAN, NAN, ZERO, INF, -1])
     sign = np.where(cls == NAN, 0, sa ^ sb)
     return cls.astype(np.int64), sign.astype(np.int64)
-
-
-def class_counts(x):
-    """{class name: count} over the patterns in x, for the non-empty classes."""
-    c = np.bincount(classify(x), minlength=5)
-    return {CLASS_NAMES[i]: int(n) for i, n in enumerate(c) if n}
 
 
 def compare(a, b, p):

@@ -2,7 +2,8 @@
 
 fp16_mul has no clock ([FMUL-1]): a vector is applied by setting `a` and `b`,
 waiting 1 ns of simulated time so Verilator evaluates the logic, and reading
-`p` (testplan, "Harness").
+`p` (testplan, "Harness"). The driver is shared with fp16_add
+(src/common/dv/env/clockless.py, lanes.py).
 
 - `fp16_mul` target: one pair per step, `apply_single`.
 - `fp16_mul_wide` target: 1024 lanes per step, `apply_wide`. Lane l takes
@@ -13,31 +14,13 @@ waiting 1 ns of simulated time so Verilator evaluates the logic, and reading
 `check` is the testplan's comparison ("The NaN comparison"), and fails the
 test with the first mismatches, the seed and the rerun command.
 """
-import os
-import random
-
-import cocotb
 import numpy as np
-from cocotb.triggers import Timer
 
+import clockless
+from clockless import MAX_REPORT, rerun, rng, seed  # noqa: F401
 from fp16 import compare, u16
-from lanes import LANES, shuffled, steps, unpack
+from lanes import shuffled  # noqa: F401
 from selfcheck import worked_case_check
-
-MAX_REPORT = 10
-
-
-def seed():
-    return int(os.environ.get("OPENDV_SEED", cocotb.RANDOM_SEED))
-
-
-def rng():
-    """A NumPy generator drawn from cocotb's seeded `random`: replays with the seed."""
-    return np.random.default_rng(random.getrandbits(64))
-
-
-def rerun(target, test):
-    return f"src/common/util/opendv run {target}:{test} --seed {seed()}"
 
 
 def start(dut, target, test):
@@ -51,29 +34,13 @@ def start(dut, target, test):
 
 async def apply_single(dut, a, b):
     """Apply each pair in turn on the single-lane toplevel; return p."""
-    p = np.empty(len(a), dtype=np.uint16)
-    sig_a, sig_b, sig_p = dut.a, dut.b, dut.p
-    for i, (x, y) in enumerate(zip(a.tolist(), b.tolist())):
-        sig_a.value = x
-        sig_b.value = y
-        await Timer(1, "ns")
-        p[i] = sig_p.value.to_unsigned()
-    return p
+    return await clockless.apply_single(dut, a, b, "p")
 
 
 async def apply_wide(dut, a, b):
     """Apply the pairs 1024 at a time on the wide wrapper; return (p, lane),
     in the order given. The last step's unused lanes get 0 x 0."""
-    n = len(a)
-    p = []
-    for va, vb in steps(a, b):
-        dut.a.value = va
-        dut.b.value = vb
-        await Timer(1, "ns")
-        p.append(unpack(dut.p.value.to_unsigned()))
-    p = np.concatenate(p)
-    lane = np.arange(n) % LANES
-    return p[:n], lane
+    return await clockless.apply_wide(dut, a, b, "p")
 
 
 def check(dut, target, test, a, b, p, lane=None, what="", expected=None):
@@ -105,11 +72,7 @@ async def run_wide_set(dut, target, test, a, b, what):
     """A whole set on the wide wrapper: shuffle the pairs over the steps and
     lanes with the run's seed, apply, check every pair, and return p in the
     set's own order."""
-    sa, sb, order = shuffled(rng(), a, b)
-    ps, lanes = await apply_wide(dut, sa, sb)
-    p = np.empty_like(ps)
-    lane = np.empty_like(lanes)
-    p[order], lane[order] = ps, lanes
+    p, lane = await clockless.apply_wide_shuffled(dut, a, b, "p")
     check(dut, target, test, a, b, p, lane=lane, what=what)
     return p
 

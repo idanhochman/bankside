@@ -1,7 +1,7 @@
 """The wide harness's toy example (review page wide_harness.md). Owner: DV.
 
-Four pairs go through the same code the wide tests use (dv/env/lanes.py,
-dv/env/fp16.py): shuffled by a seed into lanes, packed into the wrapper's
+Four pairs go through the same code the wide tests use
+(src/common/dv/env/lanes.py, dv/env/fp16.py): shuffled by a seed into lanes, packed into the wrapper's
 16384-bit `a` and `b`, checked lane by lane against the oracle. The `p` here
 is not from the RTL: it is the expected value with lanes 1 and 2 swapped,
 what a wrapper with two lanes crossed would give, to show the check
@@ -12,7 +12,9 @@ catching it. Run from the repo root:
 import os
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "env"))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "common", "dv", "env"))  # lanes.py
+sys.path.insert(0, os.path.join(HERE, "..", "env"))
 
 import numpy as np  # noqa: E402
 

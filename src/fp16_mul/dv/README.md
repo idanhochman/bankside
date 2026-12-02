@@ -316,6 +316,10 @@ page shows a run where the check fails on purpose.
   self-check (`selfcheck.py`), the spec's tables read from its text
   (`spec_tables.py`), the stimulus builders (`stimulus.py`), the cocotb
   harness (`harness.py`) and the sweep's coverage bins (`fmul_coverage.py`).
+  What fp16_add uses unchanged is in `src/common/dv/env/` (#87): the
+  clockless driver (`clockless.py`), the lane packing (`lanes.py`), the bit
+  helpers and the NaN rule (`fp16_bits.py`) and the spec-table reader
+  (`spec_md.py`), on both targets' `dv.pythonpath`.
 - `tests/`: the cocotb tests on the `fp16_mul` target.
 - `wide/`: the `fp16_mul_wide` target (`opendv.yaml`, the wrapper
   `fp16_mul_wide.sv`, its filelist, and its tests in `wide/tests/`).

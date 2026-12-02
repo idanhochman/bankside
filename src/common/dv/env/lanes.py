@@ -1,12 +1,13 @@
 """How the wide target lays pairs out on its 1024 lanes. Owner: DV.
 
-Plain NumPy, no cocotb, so the review page's toy example runs this code as
-it is. Lane l of the fp16_mul_wide wrapper takes bits [16l+15 : 16l] of its
-`a`, `b` and `p` (testplan, "Harness").
+Shared by the fp16 units' wide targets (fp16_mul_wide, fp16_add_wide). Plain
+NumPy, no cocotb, so a review page's toy example runs this code as
+it is. Lane l of a wide wrapper takes bits [16l+15 : 16l] of each of its
+16-bit-per-lane ports (the units' testplans, "Harness").
 """
 import numpy as np
 
-from fp16 import u16
+from fp16_bits import u16
 
 LANES = 1024
 
