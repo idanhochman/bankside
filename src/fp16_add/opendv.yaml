@@ -1,6 +1,7 @@
 # The opendv target for fp16_add. Owner: DV.
-# List it in the root opendv.yaml's targets from the start: until dv/tests holds
-# a test, `opendv lint` checks it and `opendv regress` skips it.
+# The unit as the toplevel: ports, the small directed sets and the random
+# sweeps (testplan dv/README.md). The structured sets run on the 1024-lane
+# wrapper, the fp16_add_wide target in dv/wide/.
 version: 1
 name: fp16_add
 toplevel: fp16_add
@@ -10,3 +11,10 @@ rtl:
 
 dv:
   tests: [test_*]
+  pythonpath: [../common/dv/env]   # the driver, lanes and NaN rule shared with fp16_mul
+
+coverage:
+  functional: coverage.yml   # written by the sweep (dv/env/fadd_coverage.py)
+
+# A hung run stops long before the default hour (the sweeps take under a minute).
+timeout: 15m

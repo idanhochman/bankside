@@ -10,6 +10,7 @@ targets:
   - src/fp16_mul
   - src/fp16_mul/dv/wide    # fp16_mul_wide: the 1024-lane wrapper (DV's)
   - src/fp16_add
+  - src/fp16_add/dv/wide    # fp16_add_wide: the 1024-lane wrapper (DV's)
   - src/pcu_ctrl
   - src/pcu_datapath
   - src/pcu_decode
