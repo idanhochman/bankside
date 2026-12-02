@@ -18,7 +18,7 @@ import numpy as np
 
 import stimulus as st
 from fadd import model
-from harness import check_rule, run_wide_set, start
+from harness import check_rule, log_lanes, run_wide_set, start
 from spec_tables import check_counts
 
 TARGET, TEST = "fp16_add_wide", "test_ties"
@@ -40,5 +40,7 @@ async def test_ties(dut):
     assert len(a) == 2363389
     assert np.all(model(a, b).tie), "the reference model calls some pair not a tie"
     s, lane = await run_wide_set(dut, TARGET, TEST, a, b, "ties")
+    log_lanes(dut, "the first tie of each family", a, b, s, lane,
+              [int(np.flatnonzero(fam == i)[0]) for i in range(4)])
     check_rule(dut, TARGET, TEST, a, b, s, (s & 1) == 1,
                "[FADD-7] a tie rounds to an even m", lane=lane)

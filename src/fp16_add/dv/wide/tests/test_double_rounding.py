@@ -15,7 +15,7 @@ import numpy as np
 
 import stimulus as st
 from fadd import f32_inexact, u16
-from harness import check, check_class_counts, fail, run_wide_set, start
+from harness import check, check_class_counts, fail, log_lanes, run_wide_set, start
 from spec_tables import check_counts, double_rounding_rows
 
 TARGET, TEST = "fp16_add_wide", "test_double_rounding"
@@ -35,8 +35,9 @@ async def test_double_rounding(dut):
         f"C7 has {n_inexact} inexact float32 sums, not the spec's 149248"
     a, b = np.concatenate([da, ca]), np.concatenate([db, cb])
     assert len(a) == 417804
-    s, _ = await run_wide_set(dut, TARGET, TEST, a, b, "D1 to D6 and C7")
+    s, lane = await run_wide_set(dut, TARGET, TEST, a, b, "D1 to D6 and C7")
     n = len(da)
+    log_lanes(dut, "D row", a, b, s, lane, range(n))
     check(dut, TARGET, TEST, da, db, s[:n], what="D1 to D6, both orders", expected=ds)
     differ = ds != d12
     assert differ.sum() == 2, "D1 is the only row where 12 bits gives another result"

@@ -117,6 +117,12 @@ async def run_wide_set(dut, target, test, a, b, what):
     return s, lane
 
 
+def log_lanes(dut, what, a, b, s, lane, idx):
+    """Log the lane each picked pair landed in, for finding it on a waveform."""
+    for i in idx:
+        dut._log.info("%s: %s lane %d", what, pair(a, b, s, i), int(lane[i]))
+
+
 def check_class_counts(set_name, s, want=None):
     """The result classes of a spec set equal fadd_check.out's (or `want`)."""
     got = class_counts(s)
