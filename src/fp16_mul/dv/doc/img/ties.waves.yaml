@@ -1,0 +1,15 @@
+dump: sim/fp16_mul/test_ties/build_1/dump.fst
+run: src/common/util/opendv run fp16_mul:test_ties --seed 3
+signals:
+  - fp16_mul.a
+  - fp16_mul.b
+  - fp16_mul.p
+from: 0ns
+to: 10ns
+markers:
+  - {at: 0ns, label: "      down"}
+  - {at: 1ns, label: "65520"}
+  - {at: 4ns, label: "subn"}
+  - {at: 5ns, label: "up"}
+  - {at: 9ns, label: "2^-25"}
+width: 1200

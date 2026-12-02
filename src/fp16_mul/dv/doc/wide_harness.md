@@ -113,3 +113,7 @@ an RTL bug.
 From `src/common/util/opendv regress fp16_mul fp16_mul_wide --master-seed 86`
 at `7a2e941`: all five tests pass on all 8 seeds (40/40). Details on the
 [sweeps page](sweeps.md#results).
+
+The sign-off regression, `src/common/util/opendv regress fp16_mul fp16_mul_wide
+--seeds 20 --master-seed 74` (#74), passes all five tests on all 20 seeds: see
+[regression.md](regression.md).

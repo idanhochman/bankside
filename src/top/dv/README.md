@@ -218,6 +218,12 @@ bankside's own distance, since ANEMOS's is unknown.
   (`fp16_mul`: [FMUL-1] to [FMUL-11]) is mapped to tests in its unit
   testplan (`src/<module>/dv/README.md`, M2), which carries out VER-4.
 
+  Status: `fp16_mul`'s part of VER-4 **passes** on the merged RTL, every test
+  of its testplan on 20 seeds (#74,
+  [regression](../../fp16_mul/dv/doc/regression.md)). The clauses it leaves
+  uncovered, and why, are listed in [its
+  testplan](../../fp16_mul/dv/README.md#requirement-coverage).
+
 ## Functional coverage
 
 - **[VER-5]** Every legal (opcode, DST, SRC0, SRC1) combination

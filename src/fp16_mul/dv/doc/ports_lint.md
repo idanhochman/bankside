@@ -74,3 +74,7 @@ allows. "No parameters" stays uncovered by tests; design review checks it.
 
 The regression: `src/common/util/opendv regress fp16_mul fp16_mul_wide
 --master-seed 86` (see the [regression results](sweeps.md#results)).
+
+The sign-off regression, `src/common/util/opendv regress fp16_mul fp16_mul_wide
+--seeds 20 --master-seed 74` (#74), passes `test_ports` on all 20 seeds: see
+[regression.md](regression.md).

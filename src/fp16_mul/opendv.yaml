@@ -14,3 +14,8 @@ dv:
 
 coverage:
   functional: coverage.yml   # written by the sweep (dv/env/fmul_coverage.py)
+
+# #74: the module's regression bar is 20 seeds per test ([VER-4] sign-off).
+seeds: 20
+# A run takes under a minute on the RTL (#74); a hang is stopped long before 1h.
+timeout: 10m
