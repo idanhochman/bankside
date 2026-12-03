@@ -72,8 +72,9 @@ operation ([TOP-FP-3]), with every NaN result replaced by 0x7E00
   control state, `busy`, `err_illegal` and every S5 write enable have no
   power-up value until then, so a register-file entry or a bank column may
   be written with undefined data in those cycles, the first reset cycle
-  included ([CTRL-4], [DP-4]; the top rule is #46). A write in those cycles
-  sets no written flag.
+  included ([TOP-IF-13]). A write in those cycles sets no written flag
+  ([TOP-ARCH-9]: an entry's power-up value is what it holds at the end of
+  that cycle).
 - **Written flags.** The model keeps a *written* flag per register-file entry
   (CRF, GRF_A, GRF_B, SRF_M, SRF_A), set by an S5 write or by a configuration
   write that takes effect ([TOP-IF-10]) and never cleared, not by reset either
@@ -477,9 +478,9 @@ Code coverage (line, branch, toggle) is collected through opendv as well.
     edge it applies the write first, so the read returns the written data.
     It ignores `bank_rd_*` and `bank_wr_*` while their enable is 0. It also
     ignores `bank_wr_*` in every cycle up to and including the first cycle
-    with `rst_n` = 0, since `bank_wr_en` has no power-up value until that
-    reset has ended ([DP-4]; #46): the bank's contents are those the test
-    loaded, whatever the unit drives before then.
+    with `rst_n` = 0, since `bank_wr_*` are undefined until that reset has
+    ended ([TOP-IF-13], items 1 and 2): the bank's contents are those the
+    test loaded, whatever the unit drives before then.
   - The bank checks, in every cycle, reset cycles included:
     `bank_rd_en` = 1 exactly in the S1 cycle of an instruction with a bank
     source, which is never a cycle with `rst_n` = 0 ([TOP-IF-1],
@@ -512,10 +513,12 @@ Code coverage (line, branch, toggle) is collected through opendv as well.
   of an entry returns the same bits on every port (a program read too) until
   the entry is first written, and that a later reset doesn't change them.
   The reads start after the first reset, not in cycle 0: until the end of
-  the first cycle with `rst_n` = 0 the S5 write enables have no power-up
-  value, so an entry may be written then ([DP-4]), and the first reset is
-  not one that [TOP-ARCH-9]'s "reset doesn't change them" can be checked
-  on (noted on #46). A test that reads an unwritten entry on
+  the first cycle with `rst_n` = 0 the S5 write enables are undefined, so an
+  entry may be written then ([TOP-IF-13], item 2), and [TOP-ARCH-9] defines
+  the power-up value as the bits the entry holds at the end of that cycle.
+  Debug reads before then are undefined ([TOP-IF-13], item 3) and are not
+  checked. "A later reset doesn't change them" is checked on a second
+  reset, never on the first. A test that reads an unwritten entry on
   purpose checks only that stability; the model reports the read
   ([reference model](#reference-model)), and the VER-1 comparison stops
   there.
@@ -547,6 +550,50 @@ Code coverage (line, branch, toggle) is collected through opendv as well.
   M2 for the FP16 units and M4 for the core); the
   [coverage table](#requirement-coverage) says which.
 
+## Clock edge and first reset
+
+- **[VER-17]** The two top rules on when the unit's state changes and when
+  it is first defined:
+  - The clock edge ([TOP-ARCH-11]). Every test drives the inputs just after
+    a rising edge of `clk` and holds them until the next one (see
+    [Stimulus](#stimulus)). It samples every output twice per cycle: once
+    after the inputs have settled and before the falling edge, and once
+    just before the next rising edge. From the cycle after the first reset
+    cycle, the two samples of every output must be equal: a register
+    clocked on the falling edge that drives an output, or feeds one, changes
+    it between them. The cycle-exact checks of VER-13 (`busy` and
+    `err_illegal`) and VER-14 (configuration writes at the end of the cycle,
+    a debug read in the cycle of a write, `bank_wr_en` in the S5 cycle, a
+    store and a read of its column on the same edge) and the hazard
+    distances of VER-6 place each update on the rising edge between cycle
+    *t* and *t* + 1: a falling-edge register inside a chain of stages
+    changes a latency by a cycle, which those checks see.
+  - Before the first reset ([TOP-IF-13]). A directed test powers up and
+    holds `rst_n` = 1 for *n* cycles with no trigger and no configuration
+    write, *n* random from 0 to 8, then makes the first reset cycle, with
+    and without a trigger in it. In every cycle up to and including that
+    reset cycle, `busy`, `err_illegal`, `bank_wr_*` and `dbg_rd_data` are
+    not checked (items 1 to 3), and the bank model ignores `bank_wr_*`
+    (VER-14). `bank_rd_en` = 0 is checked in every one of those cycles, the
+    first included (item 4). In the cycle after the reset cycle: `busy` =
+    0, `err_illegal` = 0 and `bank_wr_en` = 0 ([TOP-IF-4]: every stage is
+    invalid, so nothing is in S5); a configuration write in that cycle,
+    with no trigger, takes effect and reads back through the debug port; and a trigger
+    after it fetches CRF[0]. Then a short program runs and is compared with
+    the model (VER-1), which starts at the end of the reset cycle.
+  - With the settings of VER-15, Verilator draws the power-up value of
+    every register that has no initial value from the run's seed, not only
+    the register-file entries. [TOP-IF-13] gives the control registers and
+    the S5 write enables none (its option (b), an `initial` value, was
+    rejected), so each seed starts them from different values. A
+    coverage bin counts the runs in which `bank_wr_en` = 1 in some cycle
+    before the end of the first reset cycle, so the regression shows that
+    the case of an undefined write before the first reset was exercised,
+    and that every check after it still passed.
+  - The host rule (item 5) is followed by every test, and no test breaks
+    it: a trigger or a configuration write before the end of the first
+    reset cycle has no defined effect, so there is nothing to check.
+
 ## Stimulus
 
 - Directed tests per instruction (VER-11), then kernels (GEMV, ADD, MUL, ReLU).
@@ -558,11 +605,17 @@ Code coverage (line, branch, toggle) is collected through opendv as well.
   ([TOP-IF-6]), except in the VER-10 and VER-14 tests that break the rule on
   purpose. Every register-file entry a program reads, and every CRF entry it
   executes, is written first ([TOP-ARCH-5]), except in the VER-15 tests.
+- Inputs change only just after a rising edge of `clk`, the edge every
+  register is clocked on ([TOP-ARCH-11]), and hold until the next one;
+  outputs are sampled as VER-17 says. Cycle *t* runs from one rising edge
+  to the next, and the model's "end of cycle *t*" is the rising edge
+  between *t* and *t* + 1.
 - Every run starts with `rst_n` = 0 in its first cycle, with or without a
-  trigger in it. The unit has no defined state until the edge that ends
-  that cycle ([CTRL-4], [DP-4]; the top rule is #46), so the host makes no
-  configuration write up to and including that cycle, the checks of `busy`,
-  `err_illegal` and `bank_wr_en` start in the cycle after it, and the bank
+  trigger in it, except the VER-17 test, which starts it later. The unit
+  has no defined state until the edge that ends that cycle ([TOP-IF-13]),
+  so the host makes no configuration write up to and including that cycle
+  (its host rule, item 5), the checks of `busy`, `err_illegal`,
+  `bank_wr_en` and `dbg_rd_data` start in the cycle after it, and the bank
   model ignores `bank_wr_*` until then (VER-14).
 - Random runs mix resets and triggers: `rst_n` = 0 in random cycles, with
   or without a trigger (at a random address) in the same cycle, mid-run with
@@ -589,6 +642,7 @@ the model implements; it is listed only where it is the main check.
 | [TOP-ARCH-8] | bank writes in S5, to the store's own trigger | VER-14 |
 | [TOP-ARCH-9] | power-up value of an entry never written | VER-15; the model's written flags ([reference model](#reference-model)) |
 | [TOP-ARCH-10] | read ports: GRF_B 3, the others 1 or 2 | VER-6 (three GRF_B reads in one cycle), VER-7 (the CRF's 2: a zero-slot JUMP reads the JUMP and the word it leads to in one cycle) |
+| [TOP-ARCH-11] | every register on the rising edge of `clk`; "end of cycle *t*" is that edge | VER-17 (outputs equal at both samples of a cycle), VER-13, VER-14 and VER-6 (each update in the cycle after its edge); a falling-edge register that changes no port's value or latency is uncovered at top: no port shows it, so it is left to the unit testplans of the modules that cite the rule (M4) |
 | [TOP-PIPE-1] | five stages, every write in S5, in program order | VER-1, VER-6 |
 | [TOP-PIPE-2] | bubbles without triggers | VER-6, random bubbles in [Stimulus](#stimulus) |
 | [TOP-PIPE-3] | NOP and JUMP slots | VER-7 |
@@ -651,6 +705,7 @@ the model implements; it is listed only where it is the main check.
 | [TOP-IF-10] | which configuration writes take effect | VER-14 |
 | [TOP-IF-11] | what a debug read returns | VER-14 |
 | [TOP-IF-12] | a debug read in the cycle of a write | VER-14 |
+| [TOP-IF-13] | state and outputs undefined before the end of the first reset cycle; host resets first | VER-17 (directed: late first reset, checks from the cycle after it, `bank_rd_en` from cycle 0), VER-13 and VER-14 (checks start after the first reset cycle; the bank model ignores `bank_wr_*` until then), VER-15 (power-up values read after it); breaking the host rule (item 5) is uncovered: it has no defined outcome to check, and every test follows it |
 | [TOP-HIER-1] | the v1 modules, instance names and prefixes | VER-16 (instance names, the lane instances of [DP-16] included); the prefixes are uncovered by simulation: they are names in the docs |
 | [TOP-HIER-2] | stage ownership: S1 in `pcu_ctrl`, S2 to S5 in `pcu_datapath` | uncovered at top: no program sees which module holds a stage register; checked against [CTRL-4] and [CTRL-12] in the `pcu_ctrl` unit testplan and [DP-4] and [DP-5] in the `pcu_datapath` one (M4) |
 | [TOP-HIER-3] | `fp16_mul` and `fp16_add`: one lane, combinational | VER-4; for `fp16_mul`, [FMUL-3] and [FMUL-11] in its unit testplan (M2) |
@@ -666,10 +721,14 @@ Settled since the last revision: #27 (the zero-slot JUMP fetch and the CRF's
 read ports, settled by `pcu_ctrl`'s doc) left [TOP-ISA-27] as it was, so the
 VER-8 and VER-10 cases built on it stand; #41 (a trigger during reset) is
 settled by [TOP-IF-1], [TOP-IF-2] and [TOP-IF-4], which lifted the reset rule
-in [Stimulus](#stimulus) and added the VER-14 case. Open spec work that may
-change the checks above: #46 (the unit's state and outputs before the first
-reset), which the [reference model](#reference-model), VER-14, VER-15 and
-[Stimulus](#stimulus) follow from [CTRL-4] and [DP-4] until the top spec
-states it. The module docs' own IDs (CTRL-, DEC-, DP-, RF-, FMUL-) go in the
+in [Stimulus](#stimulus) and added the VER-14 case; #44 (the clock edge) is
+settled by [TOP-ARCH-11], and #46 (the unit's state and outputs before the
+first reset) by [TOP-IF-13] and the amended [TOP-ARCH-9], which the
+[reference model](#reference-model), VER-14, VER-15 and
+[Stimulus](#stimulus) now cite, and which VER-17 checks. Both match what
+the testplan had followed from [CTRL-4] and [DP-4], so no check changed
+except that `dbg_rd_data` joins the outputs not checked before the first
+reset ends ([TOP-IF-13], item 3). No spec work is open that changes the
+checks above. The module docs' own IDs (CTRL-, DEC-, DP-, RF-, FMUL-) go in the
 modules' unit testplans; this table cites them only where a top rule is
 checked there.
