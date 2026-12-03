@@ -94,6 +94,10 @@ shows a stub that breaks it.
 
 ## Results
 
+The sign-off regression, 20 seeds per test on both targets, is on
+[regression.md](regression.md) (#78). Below is #87's first run of the
+tests on the RTL, 8 seeds, kept for the record.
+
 ```
 src/common/util/opendv regress fp16_add fp16_add_wide --master-seed 87
 ```
@@ -103,8 +107,7 @@ only `dv/doc/`), opendv 0.1.4 (Verilator 5.052, cocotb 2.1.0), 4 workers,
 from the repo root. **112 of 112 runs pass**, in 1124 s. The same command
 replays the same seeds. The wall times below were taken while the
 self-check's `--exhaustive` run shared the host, so they are slower than an
-idle host would give. The recorded 20-seed sign-off and its regression page
-are #78's.
+idle host would give.
 
 | Target | Test | Passed | Pairs per seed | Wall time, 8 runs summed |
 |---|---|---|---|---|

@@ -1,0 +1,11 @@
+dump: sim/fp16_add/test_class_matrix/build_1/dump.fst
+run: src/common/util/opendv run fp16_add:test_class_matrix --seed 3
+signals:
+  - fp16_add.a
+  - fp16_add.b
+  - fp16_add.s
+from: 412ns
+to: 418ns
+markers:
+  - {at: 415ns, label: "Inf - Inf"}
+width: 1200

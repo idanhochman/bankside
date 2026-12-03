@@ -18,5 +18,5 @@ coverage:
 
 # #78: the module's regression bar is 20 seeds per test ([VER-4] sign-off).
 seeds: 20
-# A hung run stops long before the default hour (the sweeps take under a minute).
-timeout: 15m
+# The longest run took 89 s on the RTL (#78); a hang is stopped long before 1h.
+timeout: 10m

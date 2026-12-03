@@ -1,0 +1,15 @@
+dump: sim/fp16_add/test_no_state/build_1/dump.fst
+run: src/common/util/opendv run fp16_add:test_no_state --seed 3
+signals:
+  - fp16_add.a
+  - fp16_add.b
+  - fp16_add.s
+from: 0ns
+to: 10ns
+markers:
+  - {at: 0ns, label: "          power-up"}
+  - {at: 1ns, label: "#13"}
+  - {at: 3ns, label: "#13"}
+  - {at: 8ns, label: "#39"}
+  - {at: 9ns, label: "#39"}
+width: 1200
