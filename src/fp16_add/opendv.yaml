@@ -16,5 +16,7 @@ dv:
 coverage:
   functional: coverage.yml   # written by the sweep (dv/env/fadd_coverage.py)
 
+# #78: the module's regression bar is 20 seeds per test ([VER-4] sign-off).
+seeds: 20
 # A hung run stops long before the default hour (the sweeps take under a minute).
 timeout: 15m
