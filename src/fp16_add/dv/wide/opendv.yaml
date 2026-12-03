@@ -1,0 +1,18 @@
+# The opendv target fp16_add_wide. Owner: DV.
+# 1024 fp16_add lanes in a DV wrapper, for the structured sets (13.8M pairs per
+# seed) and for the [FADD-1] port check by lint (testplan
+# src/fp16_add/dv/README.md, "Harness").
+version: 1
+name: fp16_add_wide
+toplevel: fp16_add_wide
+
+rtl:
+  filelist: fp16_add_wide.f
+
+dv:
+  dir: .
+  tests: [test_*]
+  pythonpath: [../env, ../../../common/dv/env]   # fp16_add's env, and the code shared with fp16_mul
+
+# Testplan, "Seeds and reproducibility": a hung run stops long before the default hour.
+timeout: 15m

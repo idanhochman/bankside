@@ -20,7 +20,9 @@ vector (`worked_case_check`).
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "common", "dv", "env"))  # shared
+sys.path.insert(0, HERE)
 
 import numpy as np  # noqa: E402
 

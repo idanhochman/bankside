@@ -11,6 +11,8 @@ cases the merged spec states. Nothing here imports the spec's scripts.
 import os
 import re
 
+from spec_md import section, table_rows
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SPEC = os.path.normpath(os.path.join(HERE, "..", "..", "doc", "README.md"))
 CHECK_OUT = os.path.normpath(os.path.join(HERE, "..", "..", "doc", "examples",
@@ -30,13 +32,7 @@ class WorkedCase:
 def worked_cases(path=SPEC):
     """The worked-case table: | # | a | b | Values | Exact | p | Rule | NumPy | ANEMOS |."""
     rows = []
-    with open(path, encoding="utf-8") as f:
-        text = f.read()
-    section = text.split("### Worked cases", 1)[1].split("\n### ", 1)[0]
-    for line in section.splitlines():
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) != 9 or not cells[0].isdigit():
-            continue
+    for cells in table_rows(section(path, "### Worked cases"), 9):
         num = int(cells[0])
         a, b, p, np_bits = (int(cells[i], 16) for i in (1, 2, 5, 7))
         rows.append(WorkedCase(num, a, b, p, np_bits, cells[6]))

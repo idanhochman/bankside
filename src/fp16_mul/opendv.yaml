@@ -11,6 +11,7 @@ rtl:
 
 dv:
   tests: [test_*]
+  pythonpath: [../common/dv/env]   # the driver, lanes and NaN rule shared with fp16_add
 
 coverage:
   functional: coverage.yml   # written by the sweep (dv/env/fmul_coverage.py)

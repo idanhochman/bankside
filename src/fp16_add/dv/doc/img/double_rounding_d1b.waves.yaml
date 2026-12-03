@@ -1,0 +1,11 @@
+dump: sim/fp16_add_wide/test_double_rounding/build_1/dump.fst
+run: src/common/util/opendv run fp16_add_wide:test_double_rounding --seed 5
+signals:
+  - fp16_add_wide.g_lane[770].u_add.a
+  - fp16_add_wide.g_lane[770].u_add.b
+  - fp16_add_wide.g_lane[770].u_add.s
+from: 188ns
+to: 194ns
+markers:
+  - {at: 191ns, label: "D1"}
+width: 1200

@@ -12,7 +12,7 @@ rtl:
 dv:
   dir: .
   tests: [test_*]
-  pythonpath: [../env]
+  pythonpath: [../env, ../../../common/dv/env]
 
 # #74: the module's regression bar is 20 seeds per test ([VER-4] sign-off).
 seeds: 20

@@ -7,3 +7,13 @@ the command that produced it.
 
 | Page | Shows |
 |---|---|
+| [worked_cases.md](worked_cases.md) | `test_worked_cases`, the two oracles (NumPy and DV's integer model) and the NaN rule; the oracles' self-check; one expected bit flipped caught; a 0x7FFF NaN passing a class match and caught by the real rule |
+| [zero_sums.md](zero_sums.md) | `test_zero_sums`: every zero result of the 2³² pairs, the one −0; a design giving −0 for x + (−x) caught |
+| [ties.md](ties.md) | the reference model traced on one tie; `test_ties`' four families and their counts; the testplan's counts recomputed by the self-check; ties rounded away from zero caught |
+| [double_rounding.md](double_rounding.md) | `test_double_rounding`: D1 to D6 and C7 on the RTL; a 12-bit intermediate failing D1, as the spec predicts |
+| [wide_harness.md](wide_harness.md) | the `fp16_add_wide` target, the harness shared with fp16_mul; a wrapper with two lanes crossed caught |
+| [sweeps.md](sweeps.md) | `test_sweep` and `test_swapped`: the weighted draws, the stimulus floors, the coverage bins; uniform draws tripping the floors; the PR's regression |
+| [ports_lint.md](ports_lint.md) | `test_ports` and `opendv lint fp16_add_wide`; three port stubs (an extra `sub` input, a 15-bit `s`, `s` as an input) caught by lint |
+
+The toy scripts (`*_toy.py`, with `toy_path.py`) run with the venv's Python
+and no simulator: `.venv/bin/python src/fp16_add/dv/doc/<name>_toy.py`.
