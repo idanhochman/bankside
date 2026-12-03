@@ -19,9 +19,10 @@ Run from the repo root, with NumPy (the venv has it):
 
     .venv/bin/python src/fp16_add/dv/env/selfcheck.py
 
-With --exhaustive (about 15 minutes) it also runs check 5: the model
-against NumPy on all 2^32 pairs, NaN as a class, with the result counts the
-spec prints (zero 63490, of which one -0; NaN 263987198; ...).
+With --exhaustive it also runs check 5: the model against NumPy on all
+2^32 pairs, NaN as a class, with the result counts the spec prints (zero
+63490, of which one -0; NaN 263987198; ...). It took 1 h 26 min and peaked
+at 0.95 GB on a 4-CPU, 4 GB host (#78), so run it alone.
 
 Exits 1 on any failure. The cocotb tests rerun check 1 before their first
 vector (`worked_case_check`).

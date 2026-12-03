@@ -107,8 +107,8 @@ counts; the testplan's own sets and counts; and the reference model against
 NumPy on every set the tests apply. At `fca8171` it prints `ok` on every
 line and `PASS` (about 80 s); the [ties page](ties.md#the-self-check-and-the-testplans-counts)
 lists the counts it recomputes. `--exhaustive` adds the model against NumPy
-on all 2³² pairs; it has not completed yet (see the [ties
-page](ties.md#the-self-check-and-the-testplans-counts)).
+on all 2³² pairs; run alone in #78, it passes
+([regression.md](regression.md#the-oracles-exhaustive-self-check)).
 
 **It can fail.** The [ties page](ties.md#the-check-can-fail) shows the model
 with ties rounded away from zero failing it on 393216 pairs.

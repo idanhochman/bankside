@@ -16,5 +16,7 @@ dv:
 coverage:
   functional: coverage.yml   # written by the sweep (dv/env/fadd_coverage.py)
 
-# A hung run stops long before the default hour (the sweeps take under a minute).
-timeout: 15m
+# #78: the module's regression bar is 20 seeds per test ([VER-4] sign-off).
+seeds: 20
+# The longest run took 89 s on the RTL (#78); a hang is stopped long before 1h.
+timeout: 10m

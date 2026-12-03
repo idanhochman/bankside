@@ -7,12 +7,12 @@ fp16_add_wide` is the real check of the port list (testplan, "Harness").
 Constant handles (a parameter or a localparam look alike) are logged for
 design review. One vector, worked case #1.
 
-`sub` is not in the list, although the testplan's list has it: the spec's
-own informative structure names an internal signal *sub* ("One way to
-compute it", step 1: the signs differ), so a handle `sub` says nothing about
-the ports, and failing on it would fail a design that meets the spec. A
-`sub` input port is caught by the lint check, which the ports page shows on
-a stub. (Found in #87; the testplan's list is corrected in its own issue.)
+`sub` is not in the list, nor in the testplan's (#100): the spec's own
+informative structure names an internal signal *sub* ("One way to compute
+it", step 1: the signs differ), so a handle `sub` says nothing about the
+ports, and failing on it would fail a design that meets the spec. A `sub`
+input port is caught by the lint check, which the ports page shows on a
+stub.
 """
 import cocotb
 import numpy as np

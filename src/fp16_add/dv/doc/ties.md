@@ -124,9 +124,10 @@ ok   C7: 149248 pairs with an inexact float32 sum, so NumPy rounds twice on them
 
 It also checks the model against NumPy on every set the tests apply (0
 differ on each). `--exhaustive` adds the model against NumPy on all 2³²
-pairs, with the spec's result counts. **It has not completed yet**: its one
-run in #87 was stopped by the host for lack of memory, while a regression
-was running beside it. The spec's own script ran the same comparison on all
+pairs, with the spec's result counts. Its one run in #87 was stopped by
+the host for lack of memory, while a regression was running beside it; run
+alone in #78, it **passes**, 0 of 2³² pairs differ, with the spec's counts
+([regression.md](regression.md#the-oracles-exhaustive-self-check)). The spec's own script ran the same comparison on all
 2³² pairs with its own vectorised model; this one is DV's.
 
 ## Results

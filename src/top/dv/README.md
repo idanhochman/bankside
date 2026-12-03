@@ -224,6 +224,12 @@ bankside's own distance, since ANEMOS's is unknown.
   uncovered, and why, are listed in [its
   testplan](../../fp16_mul/dv/README.md#requirement-coverage).
 
+  Status: `fp16_add`'s part of VER-4 **passes** on the merged RTL, every test
+  of its testplan on 20 seeds (#78,
+  [regression](../../fp16_add/dv/doc/regression.md)). The clauses it leaves
+  uncovered, and why, are listed in [its
+  testplan](../../fp16_add/dv/README.md#requirement-coverage).
+
 ## Functional coverage
 
 - **[VER-5]** Every legal (opcode, DST, SRC0, SRC1) combination
