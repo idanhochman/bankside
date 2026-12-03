@@ -31,8 +31,7 @@ Commands are from the repo root.
   missing pin, a width mismatch or an undriven output. Clean means zero
   warnings. This is the real check of the port list.
 
-**`sub` is left out of `test_ports`' list**, though the testplan lists it
-(#100). The first run of `test_ports` on the merged RTL failed with `handles
+**`sub` is left out of `test_ports`' list**, and of the testplan's (#100). The first run of `test_ports` on the merged RTL failed with `handles
 ['sub'] exist`. The dump's signal list (`waves list` on a `test_worked_cases`
 run) shows `fp16_add.sub` as a 1-bit signal among about forty internal ones,
 and `opendv lint fp16_add_wide` is clean, so it is not a port: it is the
