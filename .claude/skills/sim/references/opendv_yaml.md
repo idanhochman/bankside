@@ -15,7 +15,7 @@ targets:                     # every module, listed as soon as it exists
 defaults:
   seeds: 8                   # random seeds per test in a regression
   timeout: 1h                # a run still going after this is stopped (an error); none = no limit
-  waves: false               # FST dumps in regress (run always dumps)
+  waves: false               # FST dumps in regress only; run always dumps
   code_cov: false
   sim:
     build_args: [--x-initial, unique]       # random-capable initial values
@@ -67,7 +67,7 @@ dv:
         plusargs: [+MODE=random]
     - test_long:
         skip: true                  # not in a regression unless named; run works
-        waves: false
+        waves: true                 # dump this test's waves in a regression
 ```
 
 - A test listed with settings runs only as its entries; the `test_*` glob
@@ -88,6 +88,9 @@ Python path by itself when it exists.
 - `seeds`, `waves` and `timeout`: the command line (seeds and waves only),
   then the test's entry, then the target, then `defaults`. The built-in
   timeout is 1 hour.
+- `waves`, wherever it's set, is for `regress` only. `run` always dumps
+  `dump.fst` unless you pass `--no-waves`, so `waves: false` on an entry
+  doesn't stop `run` from dumping.
 - `sim.build_args`: the project's, then the target's, both used.
 - `plusargs`: the project's, then the target's, then the test's, all used.
 - Seeds start at 1: Verilator reads seed 0 as "pick one at random", so opendv
