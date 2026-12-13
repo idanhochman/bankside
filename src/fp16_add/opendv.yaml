@@ -11,6 +11,11 @@ rtl:
 
 dv:
   tests: [test_*]
+  suites:
+    # CI's set (#95), at seed 1 on every PR: the port check and the directed
+    # sets, no sweeps. About 11 s of runs at seed 1. fp16_add_wide has no
+    # sanity suite: its compile alone takes 80 s.
+    sanity: [test_ports, test_worked_cases, test_class_matrix, test_zero_sums, test_no_state]
   pythonpath: [../common/dv/env]   # the driver, lanes and NaN rule shared with fp16_mul
 
 coverage:
