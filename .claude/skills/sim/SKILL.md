@@ -66,7 +66,9 @@ Never turn a warning off for a whole file or the whole project.
 in `sim/<target>/<test>/build_1/` at the repo root: `sim.log`, `results.xml`
 and `dump.fst`. It ends with `PASS` or `FAIL`, the seed, and a `rerun:`
 command. Running it again overwrites `build_1`; `--tag 2` keeps those results
-and writes new ones in `build_2`. `--no-waves` skips the dump.
+and writes new ones in `build_2`. `--no-waves` skips the dump; it's the only
+way to, because the `waves` setting in `opendv.yaml` applies to `regress`
+only.
 
 **Compiling is cached.** `run` and `regress` share compiled models in
 `sim/_build/<target>/`. The first run of a target compiles it (tens of
