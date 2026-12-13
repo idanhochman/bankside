@@ -198,6 +198,9 @@ works only because registers start at zero fails here, as it should.
 - Tests are `dv/tests/test_<name>.py` (one cocotb module per file); shared
   code is in `dv/env/`, and code shared across modules goes on
   `dv.pythonpath`.
+- Every module with tests has a `sanity` suite in its `opendv.yaml`: a few
+  short tests that CI runs on every PR at one seed. See "Suites" in
+  `references/opendv_yaml.md` for the time budget.
 - Before a PR, run the regression of the targets you touched with enough
   seeds to mean something (at least the configured default), and put the
   command, master seed and result in the PR.

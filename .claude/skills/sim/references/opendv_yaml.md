@@ -83,6 +83,35 @@ dv:
 - `build_args` can't be per test: a target's tests share one build. `dv/env/` goes on the
 Python path by itself when it exists.
 
+## Suites: the CI sanity set
+
+`dv.suites` names sets of a target's tests. Every module with tests has a
+`sanity` suite, which CI runs on every PR:
+
+```yaml
+dv:
+  tests: [test_*]
+  suites:
+    sanity: [test_ports, test_worked_cases]   # test or entry names, or globs
+```
+
+```
+src/common/util/opendv regress --all --suite sanity --seed-list 1
+```
+
+- Pick tests that are short and touch the main paths: a port check and a
+  handful of directed cases, not sweeps. Keep a module's sanity set under
+  about 30 s of runs at one seed. All of bankside's sanity sets together,
+  compiling included, must fit in CI's 5 to 10 minutes at the end of the
+  project.
+- One fixed seed (`--seed-list 1`), so a CI failure always replays.
+- An entry that matches no test is an error, so rename the suite's entry
+  when you rename a test. A `skip: true` test is in only if named exactly.
+- `opendv tests <target>` shows each test's suites;
+  `opendv tests --all --suite sanity` lists CI's whole set.
+- A target with no `sanity` suite is skipped with a note under `--all`;
+  naming it (`regress fp16_mul --suite sanity`) is an error.
+
 ## Precedence
 
 - `seeds`, `waves` and `timeout`: the command line (seeds and waves only),
