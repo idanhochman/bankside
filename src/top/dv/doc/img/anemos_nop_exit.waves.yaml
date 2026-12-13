@@ -1,0 +1,23 @@
+dump: src/top/dv/anemos/sim/run/nop_exit/pch_wave.fst
+run: src/top/dv/anemos/fetch_build.sh --fresh
+signals:
+  - clk
+  - WR
+  - RD
+  - row_addr
+  - col_addr
+  - ext2crf
+  - crf_wr_en
+  - {name: crf_wr_addr, format: dec}
+  - {name: PC, format: dec}
+  - instr
+from: 0ps
+to: 30000ps
+markers:
+  - {at: 6666ps, label: CRF0}
+  - {at: 9999ps, label: CRF1}
+  - {at: 13332ps, label: NOP}
+  - {at: 16665ps, label: EXIT}
+  - {at: 19998ps, label: NOP}
+  - {at: 23331ps, label: EXIT}
+width: 1400
