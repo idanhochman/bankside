@@ -57,7 +57,10 @@ and configuration writes as the RTL, so it predicts the cycle-dependent rules
 ([TOP-HAZ-5], [TOP-HAZ-7], [TOP-IF-7], [TOP-IF-8], [TOP-ISA-24]) and not only
 the final state. FP16 arithmetic is NumPy `float16`, one rounding per
 operation ([TOP-FP-3]), with every NaN result replaced by 0x7E00
-([TOP-FP-6]); data movement copies bits ([TOP-FP-9]).
+([TOP-FP-6]); data movement copies bits ([TOP-FP-9]). Where its code lives,
+its interface and its unit tests, with those of the assembler, the ANEMOS
+translator and the ANEMOS runner, are in the
+[unit testplan](unit_testplan.md).
 
 - **Reset.** A cycle is a slot only if `trig_valid` = 1 and `rst_n` = 1
   ([TOP-IF-1]): a trigger in a cycle with `rst_n` = 0 is dropped, not
