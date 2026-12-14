@@ -1,0 +1,20 @@
+dump: src/top/dv/anemos/sim/run/probes/D26_0/pch_wave.fst
+run: python3 -I src/top/dv/anemos/probes/run_probes.py D26
+signals:
+  - clk
+  - RD
+  - {name: PC, format: dec}
+  - instr
+  - {name: srf_rd_addr, format: dec}
+  - srf_rd_a_nm
+  - srf_out
+  - grfa_wr_en
+  - {name: grfa_wr_addr, format: dec}
+  - {name: grfa_wr_from, format: dec}
+from: 109989ps
+to: 126654ps
+markers:
+  - {at: 114988ps, label: MUL}
+  - {at: 118321ps, label: "2|1"}
+  - {at: 121654ps, label: wr}
+width: 1400

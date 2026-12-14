@@ -8,3 +8,4 @@ the command that produced it.
 | Page | Shows |
 |---|---|
 | [anemos_build.md](anemos_build.md) | ANEMOS fetched at a pinned commit, built and run on a NOP/EXIT kernel by one command (#112); the toolchain; a broken kernel and a wrong expected sequence caught |
+| [anemos_probes.md](anemos_probes.md) | one probe per row of the ANEMOS differences tables, run on ANEMOS (#116): what ANEMOS does against what the spec says, the spec gaps filed, a probe broken on purpose |

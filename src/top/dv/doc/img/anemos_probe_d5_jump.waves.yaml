@@ -1,0 +1,19 @@
+dump: src/top/dv/anemos/sim/run/probes/D5/pch_wave.fst
+run: python3 -I src/top/dv/anemos/probes/run_probes.py D5
+signals:
+  - clk
+  - WR
+  - {name: PC, format: dec}
+  - instr
+  - even_bus
+from: 36663ps
+to: 73326ps
+markers:
+  - {at: 41662ps, label: "1"}
+  - {at: 44995ps, label: "2"}
+  - {at: 48328ps, label: "3"}
+  - {at: 51661ps, label: "4"}
+  - {at: 54994ps, label: "5"}
+  - {at: 58327ps, label: "6"}
+  - {at: 61660ps, label: "7"}
+width: 1600
