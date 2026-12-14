@@ -302,6 +302,12 @@ programming rule everywhere else. **[bankside]**
   read a GRF or SRF entry as a source (anything read in S2) if that entry is
   written by an instruction issued fewer than **3 slots** earlier. In other
   words, at least 2 slots must separate the producer from the consumer.
+  Slots are counted only between resets: a slot issued before a cycle with
+  `rst_n` = 0 is never a producer for a slot issued after it, so a
+  program restarted after a reset needs no gap against the run the reset
+  cut off. Two slots with no reset cycle between them count as usual, even
+  if a later reset removes them
+  ([counting slots across a reset](#counting-slots-across-a-reset)).
   **[bankside]**
 - **[TOP-HAZ-4]** The MAC accumulator has no such rule: a MAC may follow any
   producer of its GRF_B entry immediately. **[bankside]**
@@ -482,6 +488,154 @@ if a check fails).
   an S5 cycle no later than the read. For DV: a test that breaks
   [TOP-HAZ-3] on purpose ([VER-10]) predicts the read from the cycles of the
   trigger sequence, not from the slot count.
+
+### Counting slots across a reset
+
+[TOP-HAZ-3] and [TOP-HAZ-6] count slots only between resets. A producer
+(a register write or a bank store) issued in cycle *p* counts against a
+consumer issued in cycle *q* > *p* only if no cycle from *p* to *q* has
+`rst_n` = 0. Neither *p* nor *q* can be a reset cycle, since a trigger in a
+reset cycle is not a slot ([TOP-IF-1]). **[bankside]** (#125)
+
+This never changes what a read returns, only whether a rule counts as
+broken. A reset in cycle *r* leaves nothing from before it that can still
+write later:
+
+- The entries in S2 to S4 in cycle *r* (issued in *r* − 3 to *r* − 1) are
+  removed at the edge that ends *r* and never write ([TOP-IF-4],
+  [TOP-PIPE-4]). The rule [TOP-HAZ-5] and [TOP-HAZ-7] give ("the newest
+  write whose S5 cycle is *t* or earlier") takes only the writes that
+  happen, so a removed entry plays no part in any read.
+- The entry in S5 in cycle *r* (issued in *r* − 4) still writes, at the end
+  of *r* (`pcu_datapath`'s [DP-5]). A slot issued after the reset is issued
+  in *r* + 1 or later. Its bank request is sampled at the end of its S1
+  cycle, *r* + 1 or later ([TOP-IF-2]), and it reads its register sources in
+  S2, in *r* + 2 or later. So that write is seen by every read after the
+  reset, whatever the slot count.
+
+So a run that keeps the two rules, counted this way, ends with the same
+registers and bank columns as in-order execution of the slots that were not
+removed. A reset in a cycle *p* < *r* < *q* separates the slots issued
+before it from those issued after it. Two slots issued before the same
+reset count against each other as usual, even if the reset later removes
+them: a consumer's verdict depends only on cycles up to its own slot.
+
+For DV: the [TOP-HAZ-3] and [TOP-HAZ-6] assertions and the reference model
+clear their slot history at the edge that ends a cycle with `rst_n` = 0. A
+break is still reported in the cycle of the violating slot ([VER-10]).
+Slots issued before the first reset have no defined effect ([TOP-IF-13]),
+and the rule as stated doesn't count them either.
+
+Options weighed (DV's options in #125):
+
+- (a) **Count across a reset**, as the rule's text read before #125. A
+  program restarted after a reset would have to start with gap slots
+  against the run the reset cut off. Its own text can't show that gap, and
+  the assembler can't check it. Cases J, K and L below are all reported,
+  yet each ends as in-order execution gives.
+- (b) **A reset ends the count** (chosen). Exact: no read after a reset can
+  see a write that a gap would have to wait for. The assertion only needs to
+  clear its history on reset.
+- (c) **Count only producers that write**, across a reset, leaving out the
+  entries the reset removes. This differs from (b) in two ways. It still
+  reports a producer that was in S5 at the reset when bubbles came before
+  it (cases K and L), although its write lands before any later read. It
+  also leaves out a pair on the same side of a reset when the reset later
+  removes the producer. Its verdict on a consumer then waits on `rst_n` up
+  to 3 cycles after the consumer's slot, so an assertion can't fire in that
+  slot's cycle.
+
+The papers describe no reset ([TOP-IF-13]). ANEMOS has no hazard rule, no
+assertion and no read-after-write check in its decoder. Its reset
+restarts the decoder's clocked thread, whose first lines clear its write
+pipelines (`grfa_wr_en_pipe`, `grfb_wr_en_pipe` and the rest, in
+`clk_thread` of `src/instr_decoder.cpp` at `f2d4018`; read, not run). So
+in ANEMOS too, nothing issued before a reset writes after it. That agrees
+with (b) but doesn't decide how slots are counted, so the choice is
+bankside's.
+
+**Case J: the producer is removed by the reset** (#125's example). One
+trigger in cycle 1, a reset in cycle 2, a trigger in cycle 3. Lane 0 values.
+Before the program GRF_A[1] = 0.5 and SRF_M[0] = 2.0:
+
+```
+PC 3  MOV GRF_A[1], SRF_M[0]            ; the run the reset cuts off
+--    reset (cycle 2)
+PC 0  ADD GRF_B[0], GRF_A[1], GRF_A[1]  ; the restarted program
+```
+
+| Cycle | `rst_n` | `trig_valid` | S1 | S2 | S3 | S4 | S5 |
+|---|---|---|---|---|---|---|---|
+| 1 | 1 | 1 | PC 3 | – | – | – | – |
+| 2 | 0 | 0 | – | PC 3: reads SRF_M[0] = 2.0; removed at the edge | – | – | – |
+| 3 | 1 | 1 | PC 0 | – | – | – | – |
+| 4 | 1 | 0 | – | PC 0: reads GRF_A[1] = 0.5, twice | – | – | – |
+| 5 | 1 | 0 | – | – | PC 0 | – | – |
+| 6 | 1 | 0 | – | – | – | PC 0: 0.5 + 0.5 | – |
+| 7 | 1 | 0 | – | – | – | – | PC 0: GRF_B[0] ← 1.0 |
+
+The MOV never writes GRF_A[1], so the ADD reads 0.5. That is in-order
+execution of the slots that were not removed, which is the ADD alone.
+Option (a) reports a break (k = 1). (b) and (c) report none.
+
+**Case K: the producer is in S5 at the reset.** The same two slots, with
+bubbles in cycles 2 to 4, the reset in cycle 5 and the ADD's trigger in
+cycle 6:
+
+| Cycle | `rst_n` | `trig_valid` | S1 | S2 | S5 | GRF_A[1] after the edge |
+|---|---|---|---|---|---|---|
+| 1 | 1 | 1 | PC 3 | – | – | 0.5 |
+| 2 | 1 | 0 | – | PC 3: reads SRF_M[0] = 2.0 | – | 0.5 |
+| 3, 4 | 1 | 0 | – | – | – | 0.5 |
+| 5 | 0 | 0 | – | – | PC 3: GRF_A[1] ← 2.0 | 2.0 |
+| 6 | 1 | 1 | PC 0 | – | – | 2.0 |
+| 7 | 1 | 0 | – | PC 0: reads GRF_A[1] = 2.0, twice | – | 2.0 |
+| 8, 9 | 1 | 0 | – | – | – | 2.0 |
+| 10 | 1 | 0 | – | – | PC 0: GRF_B[0] ← 4.0 | 2.0 |
+
+The MOV writes at the end of the reset cycle, and the ADD reads its value
+two cycles later. GRF_B[0] = 4.0, as in-order execution of both slots
+gives. The ADD is still 1 slot after the MOV, so (a) and (c) report a break
+here. (b) doesn't.
+
+![Case K: the MOV in S5 in the reset cycle writes GRF_A[1]; the ADD issued after the reset reads it in S2](img/hazard_across_reset.svg)
+
+*Figure 5: case K, the counting rule of [TOP-HAZ-3] across a reset. The MOV
+is in S5 in cycle 5, the reset cycle, and writes GRF_A[1] at its end
+(marker a). The ADD, the first slot after the reset, reads GRF_A[1] in S2
+in cycle 7 (marker b) and gets 2.0. Under (b) the reset ends the count, so
+the ADD is no consumer of the MOV. Source:
+[hazard_across_reset.wave.json](img/hazard_across_reset.wave.json).*
+
+**Case L: the same for a bank column, [TOP-HAZ-6].** Before the program
+GRF_A[1] = 0.5 and EVEN_BANK column 3 holds 0.75. `MOV EVEN_BANK, GRF_A[1]`
+is triggered in cycle 1 with column 3. Then come bubbles in cycles 2 to 4,
+the reset in cycle 5, and `MOV GRF_A[0], EVEN_BANK` triggered in cycle 6
+with column 3. The store is driven in cycle 5 and written at its end. The
+load's request in cycle 6 is sampled at the end of cycle 6, so GRF_A[0] =
+0.5, as in-order execution gives. (a) and (c) report a break (k = 1), and
+(b) doesn't. With the reset in cycle 2 instead (case L′), the store is
+removed in S2 and the load gets 0.75, the column's data from before the
+cut-off run. Only (a) reports it.
+
+The script also runs 20000 random runs of 4 to 14 cycles, mixing triggers,
+bubbles and resets (seed 12): register moves, ADDs, MACs, bank loads and
+stores over four registers and two columns. 14816 of them have a reset.
+
+- Every register read and bank read, 154010 in all, returns the newest
+  write to its entry made by its cycle ([TOP-HAZ-5], [TOP-HAZ-7]). An entry
+  removed by a reset makes no write.
+- 7373 runs keep the rules under (b). All of them end as in-order execution
+  of the slots that were not removed, with every surviving slot computing
+  the same result.
+- (a) reports 1786 of those 7373, and (c) reports 84 of them.
+- (c) passes 1625 runs that (b) reports. In each of them, a reset removes
+  the producer after the consumer's slot.
+
+Script: [examples/hazard_reset.py](examples/hazard_reset.py), output
+[examples/hazard_reset.out](examples/hazard_reset.out). Rerun from the repo
+root: `.venv/bin/python src/top/doc/examples/hazard_reset.py` (exits non-zero
+if a check fails).
 
 ## FP16 arithmetic
 
@@ -702,7 +856,10 @@ edge was not checked. Options weighed for the same-edge order:
   slots must separate the store from the read. If the rule is broken, the
   read returns what [TOP-HAZ-7] says. **[bankside]** Like [TOP-HAZ-3] it
   counts slots, since bubbles only add cycles between the store and the
-  read.
+  read. Also like [TOP-HAZ-3], it doesn't count across a reset: a store
+  issued before a cycle with `rst_n` = 0 is never counted against a read
+  issued after it
+  ([counting slots across a reset](#counting-slots-across-a-reset), case L).
 
 ### Why the distance is 4
 
@@ -749,7 +906,7 @@ store is applied first, so `bank_rd_data` in cycle 6 is 0.5 and GRF_A[0] gets
 
 ![Case E: the load's bank read request and the store's bank write fall in cycle 5](img/bank_store_load.svg)
 
-*Figure 5: case E, [TOP-IF-2], [TOP-IF-3] and [TOP-HAZ-6]. "PC 0 store" is
+*Figure 6: case E, [TOP-IF-2], [TOP-IF-3] and [TOP-HAZ-6]. "PC 0 store" is
 `MOV EVEN_BANK, GRF_A[1]` and "PC 2 load" is `MOV GRF_A[0], EVEN_BANK`. The
 store drives `bank_wr_*` in its S5 cycle, cycle 5 (marker a). The load, issued 4 slots
 later, drives `bank_rd_*` in the same cycle (marker b). The bank applies the
