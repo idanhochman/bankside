@@ -318,12 +318,13 @@ Rerun from the repo root:
 
 ```
 .venv/bin/python src/fp16_mul/doc/examples/fmul_check.py
-python3 src/fp16_mul/doc/examples/fmul_check.py --numpy --exhaustive --anemos src/fp16_mul/doc/examples/anemos_fmul.out
+.venv/bin/python src/fp16_mul/doc/examples/fmul_check.py --numpy --exhaustive --anemos src/fp16_mul/doc/examples/anemos_fmul.out
 ```
 
 The first line needs only the standard library (about two minutes); the
-second also needs NumPy, which `.venv` lacks, and takes about 15 minutes of
-CPU time for the 2³² sweep. Output:
+second also needs NumPy (in `.venv`, from `requirements-dev.txt`) and takes
+about 15 minutes of CPU time for the 2³² sweep. Importing the script runs
+no check: `import fmul_check` only defines the models. Output:
 [examples/fmul_check.out](examples/fmul_check.out), from the second line.
 The script exits non-zero if any check fails. What it covers, exactly:
 
