@@ -64,7 +64,7 @@ interface. Each unit has its unit testplan and tests.
   listed;
 - the system testplan (`src/top/dv/`) maps every top-level requirement ID to
   its tests, or lists it as uncovered;
-- CI runs the regression on every PR.
+- CI runs lint and every module's sanity suite on every PR.
 
 ## M4: PCU core
 
