@@ -5,14 +5,14 @@ and compare it with bankside_isa.yaml.
 The paper is not in the repo (it is an IEEE Xplore download). Pass the path
 to your copy:
 
-    python3 src/top/doc/examples/paper_table3.py <paper.pdf>
+    .venv/bin/python src/top/doc/examples/paper_table3.py <paper.pdf>
 
-Needs pypdf (the repo's .venv doesn't have it; a system python3 with pypdf
-and PyYAML works). The text of Table III loses its column positions when
-extracted as plain text, so this script reads the page's content stream
-instead: the table's cell borders are vertical line segments, the bit
-numbers 31..0 sit in the header row, and each field label sits inside its
-cell. A field's bit range is the set of header columns its cell spans.
+Needs pypdf and PyYAML (both in .venv, from requirements-dev.txt). The text
+of Table III loses its column positions when extracted as plain text, so
+this script reads the page's content stream instead: the table's cell
+borders are vertical line segments, the bit numbers 31..0 sit in the header
+row, and each field label sits inside its cell. A field's bit range is the
+set of header columns its cell spans.
 
 It also prints the Table II rows as text, and the Section III-C sentences on
 MAC's SRC2 and MAD's SRC2 index, for the record.
