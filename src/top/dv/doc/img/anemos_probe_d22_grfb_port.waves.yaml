@@ -1,0 +1,20 @@
+dump: src/top/dv/anemos/sim/run/probes/D22_bank_2/pch_wave.fst
+run: python3 -I src/top/dv/anemos/probes/run_probes.py D22
+signals:
+  - clk
+  - RD
+  - WR
+  - {name: PC, format: dec}
+  - instr
+  - {name: grfb_rd_addr1, format: dec}
+  - grfb_out1
+  - grfb_wr_en
+  - {name: grfb_wr_addr, format: dec}
+from: 153318ps
+to: 193314ps
+markers:
+  - {at: 158317ps, label: MAC}
+  - {at: 164983ps, label: "1|2"}
+  - {at: 168316ps, label: acc}
+  - {at: 188314ps, label: store}
+width: 1600

@@ -1,0 +1,19 @@
+dump: src/top/dv/anemos/sim/run/probes/D21/pch_wave.fst
+run: python3 -I src/top/dv/anemos/probes/run_probes.py D21
+signals:
+  - clk
+  - RD
+  - WR
+  - {name: PC, format: dec}
+  - instr
+  - grfa_wr_en
+  - {name: grfa_wr_addr, format: dec}
+  - {name: grfa_rd_addr1, format: dec}
+  - grfa_out1
+from: 53328ps
+to: 69993ps
+markers:
+  - {at: 58327ps, label: ADD}
+  - {at: 61660ps, label: old}
+  - {at: 64993ps, label: new}
+width: 1400
