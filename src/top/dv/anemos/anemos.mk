@@ -1,5 +1,5 @@
-# Builds ANEMOS's own pseudo-channel simulator (pim-cores) and DV's layout
-# probe from an unchanged ANEMOS checkout. Called by fetch_build.sh, which sets
+# Builds ANEMOS's own pseudo-channel simulator (pim-cores), DV's layout
+# probe and DV's probe testbench from an unchanged ANEMOS checkout. Called by fetch_build.sh, which sets
 # the variables below; see src/top/dv/doc/anemos_build.md.
 #
 #   make -f anemos.mk -C <build dir> ANEMOS=<checkout> HERE=<this folder>
@@ -35,7 +35,7 @@ TB_SRC   := $(ANEMOS)/src/tb/pch_main.cpp $(ANEMOS)/src/tb/pch_driver.cpp $(ANEM
 CORE_OBJ := $(patsubst $(ANEMOS)/src/%.cpp,obj/%.o,$(CORE_SRC))
 TB_OBJ   := $(patsubst $(ANEMOS)/src/tb/%.cpp,obj/tb/%.o,$(TB_SRC))
 
-all: pim-cores layout
+all: pim-cores layout probe_tb
 
 pim-cores: $(CORE_OBJ) $(TB_OBJ)
 	$(CXX) -o $@ $^ $(SC_LIB) -lsystemc
@@ -43,6 +43,12 @@ pim-cores: $(CORE_OBJ) $(TB_OBJ)
 # DV's probe: prints the ANEMOS constants the command streams are built from.
 layout: $(HERE)/layout.cpp
 	$(CXX) $(FLAGS) -I$(ANEMOS)/src -o $@ $< $(SC_LIB) -lsystemc
+
+# DV's probe testbench (#116): pim-cores with DV's reset control in front of
+# the unit's rst; links ANEMOS's unit and its pch_driver, unchanged.
+probe_tb: $(HERE)/probes/probe_tb.cpp $(CORE_OBJ) obj/tb/pch_driver.o
+	$(CXX) $(FLAGS) -I$(ANEMOS)/src -I$(ANEMOS)/src/tb -c -o obj/probe_tb.o $<
+	$(CXX) -o $@ obj/probe_tb.o $(CORE_OBJ) obj/tb/pch_driver.o $(SC_LIB) -lsystemc
 
 obj/%.o: $(ANEMOS)/src/%.cpp
 	@mkdir -p $(dir $@)
