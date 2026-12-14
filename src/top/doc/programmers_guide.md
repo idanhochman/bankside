@@ -719,6 +719,10 @@ state defined again:
    ([TOP-HAZ-4]).
 2. [TOP-HAZ-6]: at least **3 slots between** a bank store and a read of the
    same bank column (v1 bank model).
+
+   Both count slots only since the last reset: a program started after a
+   reset needs no gap against the slots issued before it
+   ([counting slots across a reset](theory_of_operation.md#counting-slots-across-a-reset)).
 3. **[TOP-ISA-6]** One loop at a time: no JUMP inside another loop's body.
    Loops in sequence are fine. **[ANEMOS]** (one loop counter; [TOP-ISA-3]
    keeps one loop state). In simulation the assertion can see it as a JUMP

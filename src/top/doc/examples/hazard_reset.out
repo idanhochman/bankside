@@ -1,0 +1,64 @@
+1. Worked cases
+
+Case J: the producer in S2 at the reset
+  before: GRF_A[1] = 0.5, SRF_M[0] = 2.0, GRF_B[0] = 0.0
+    cycle  1 trigger  slot 0 S1 issues MOV GRF_A[1], SRF_M[0]
+    cycle  2 reset    slot 0 S2 reads SRF_M[0] = 2.0; rst_n = 0: removes slot 0
+    cycle  3 trigger  slot 1 S1 issues ADD GRF_B[0], GRF_A[1], GRF_A[1]
+  GRF_A[1] = 0.5 (in-order execution of the slots not removed: 0.5)
+  GRF_B[0] = 1.0 (in-order execution of the slots not removed: 1.0)
+  (a) slot 1 breaks [TOP-HAZ-3], k = 1 from slot 0
+  (b) no report
+  (c) no report
+
+Case K: the producer in S5 at the reset
+  before: GRF_A[1] = 0.5, SRF_M[0] = 2.0, GRF_B[0] = 0.0
+    cycle  1 trigger  slot 0 S1 issues MOV GRF_A[1], SRF_M[0]
+    cycle  2 bubble   slot 0 S2 reads SRF_M[0] = 2.0
+    cycle  3 bubble   -
+    cycle  4 bubble   -
+    cycle  5 reset    slot 0 S5 writes GRF_A[1] <- 2.0; rst_n = 0: removes nothing
+    cycle  6 trigger  slot 1 S1 issues ADD GRF_B[0], GRF_A[1], GRF_A[1]
+  GRF_A[1] = 2.0 (in-order execution of the slots not removed: 2.0)
+  GRF_B[0] = 4.0 (in-order execution of the slots not removed: 4.0)
+  (a) slot 1 breaks [TOP-HAZ-3], k = 1 from slot 0
+  (b) no report
+  (c) slot 1 breaks [TOP-HAZ-3], k = 1 from slot 0
+
+Case L: a bank store in S5 at the reset
+  before: GRF_A[1] = 0.5, BANK@3 = 0.75, GRF_A[0] = 0.0
+    cycle  1 trigger  slot 0 S1 issues MOV BANK@3, GRF_A[1]
+    cycle  2 bubble   slot 0 S2 reads GRF_A[1] = 0.5
+    cycle  3 bubble   -
+    cycle  4 bubble   -
+    cycle  5 reset    slot 0 S5 writes BANK@3 <- 0.5; rst_n = 0: removes nothing
+    cycle  6 trigger  slot 1 S1 issues MOV GRF_A[0], BANK@3; slot 1 S1 bank read BANK@3 (sampled at the end of the cycle: 0.5)
+  BANK@3 = 0.5 (in-order execution of the slots not removed: 0.5)
+  GRF_A[0] = 0.5 (in-order execution of the slots not removed: 0.5)
+  (a) slot 1 breaks [TOP-HAZ-6], k = 1 from slot 0
+  (b) no report
+  (c) slot 1 breaks [TOP-HAZ-6], k = 1 from slot 0
+
+Case L': the bank store in S2 at the reset
+  before: GRF_A[1] = 0.5, BANK@3 = 0.75, GRF_A[0] = 0.0
+    cycle  1 trigger  slot 0 S1 issues MOV BANK@3, GRF_A[1]
+    cycle  2 reset    slot 0 S2 reads GRF_A[1] = 0.5; rst_n = 0: removes slot 0
+    cycle  3 trigger  slot 1 S1 issues MOV GRF_A[0], BANK@3; slot 1 S1 bank read BANK@3 (sampled at the end of the cycle: 0.75)
+  BANK@3 = 0.75 (in-order execution of the slots not removed: 0.75)
+  GRF_A[0] = 0.75 (in-order execution of the slots not removed: 0.75)
+  (a) slot 1 breaks [TOP-HAZ-6], k = 1 from slot 0
+  (b) no report
+  (c) no report
+
+2. Random runs (seed 12): 20000 runs of 4 to 14 cycles
+  runs: 20000, with at least one reset: 14816
+  reads checked against the newest write by their cycle: 154010
+  legal under (a): 5587, under (c): 8914, under (b): 7373
+  legal under (b) and equal to in-order execution of the slots not removed: 7373
+  legal under (b), reported under (a): 1786 (all equal to in-order: 1786)
+  legal under (b), reported under (c): 84
+  legal under (c), reported under (a): 3327
+  legal under (c), reported under (b): 1625 (each: a producer the reset removes
+    after the consumer's slot, so (c)'s verdict waits on a later cycle)
+
+all checks pass

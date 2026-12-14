@@ -1,0 +1,13 @@
+{
+  "signal": [
+    {"name": "clk", "wave": "p........."},
+    {"name": "rst_n", "wave": "1...01...."},
+    {"name": "trig_valid", "wave": "10...10..."},
+    {"name": "PC 3 MOV GRF_A[1], SRF_M[0]", "wave": "=====x....", "data": ["S1", "S2", "S3", "S4", "S5 write"], "node": "....a....."},
+    {"name": "PC 0 ADD GRF_B[0], GRF_A[1], GRF_A[1]", "wave": "x....=====", "data": ["S1", "S2 read", "S3", "S4", "S5"], "node": "......b..."},
+    {"name": "GRF_A[1]", "wave": "=....=....", "data": ["0.5", "2.0"]}
+  ],
+  "edge": ["a~>b"],
+  "head": {"tick": 1},
+  "config": {"hscale": 2}
+}
