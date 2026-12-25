@@ -91,7 +91,14 @@ translator and the ANEMOS runner, are in the
   defined outcome ([programming rules](../doc/programmers_guide.md#programming-rules)),
   which the model applies, and the VER-1 comparison goes on. A test that
   breaks a rule on purpose (VER-10) expects exactly the reports it provokes;
-  any other report fails the test.
+  any other report fails the test. [TOP-HAZ-3] and [TOP-HAZ-6] count slots
+  only between resets
+  ([counting slots across a reset](../doc/theory_of_operation.md#counting-slots-across-a-reset),
+  #125): the model clears its slot history for both at the edge that ends a
+  cycle with `rst_n` = 0, so a slot issued before a reset cycle is never the
+  producer of one issued after it. Two slots with no reset cycle between
+  them count as usual, even if a later reset removes them, and the break is
+  reported in the cycle of the violating slot.
 - **Illegal instructions** ([TOP-ISA-2], including a JUMP outside
   [TOP-ISA-14]) are not model errors: they are legal behaviour with a defined
   outcome ([TOP-ISA-24]), compared like any other.
@@ -337,6 +344,23 @@ Code coverage (line, branch, toggle) is collected through opendv as well.
     contents ([TOP-HAZ-7]), predicted from cycles in the same way. Directed:
     cases F (an older store in flight) and G (a bubble), and k = 1 to 3 with
     no bubbles.
+  - Counting across a reset: the [TOP-HAZ-3] and [TOP-HAZ-6] assertions
+    count slots as the model does (see [Reference model](#reference-model)):
+    they clear their slot history at the edge that ends a cycle with
+    `rst_n` = 0 and fire in the cycle of the violating slot, never later.
+    Directed: cases J (the producer removed in S2 by the reset), K (the
+    producer in S5 in the reset cycle, after bubbles), L (the same for a bank
+    store) and L′ (the store removed in S2) of the
+    [theory of operation](../doc/theory_of_operation.md#counting-slots-across-a-reset),
+    each 1 slot apart across the reset: no assertion fires and no report is
+    made, and the values are those of its tables (GRF_A[1] read as 0.5 in J
+    and 2.0 in K; GRF_A[0] = 0.5 in L and 0.75 in L′). Then a register pair
+    and a bank pair 1 slot apart, both issued before a reset that removes
+    them, and the same pairs issued after a reset: each fires once, in the
+    consumer's slot cycle. A sweep, for distances 1 to 4, places one reset
+    cycle before the producer, between the two slots, or 1 to 4 cycles
+    after the consumer: the assertion fires exactly when the reset is not
+    between them and the distance is below the limit.
   - [TOP-ISA-6] broken: one loop state for every JUMP ([TOP-ISA-28]).
     Directed: case 8 of the
     [programmer's guide](../doc/programmers_guide.md#when-a-jump-rule-is-broken),
@@ -626,6 +650,12 @@ Code coverage (line, branch, toggle) is collected through opendv as well.
   trigger in a reset cycle is ignored ([TOP-IF-1]); the model predicts that
   (see [Reference model](#reference-model)), and every check stays on in
   reset cycles.
+- Resets are placed without regard to the slot gaps. A reset ends the
+  [TOP-HAZ-3] and [TOP-HAZ-6] count (#125), so a program restarted after one
+  owes no gap to the slots before it, and a run with resets anywhere stays
+  legal as long as each stretch between resets keeps the gaps. The generator
+  doesn't hold resets back to keep gaps across them: that would only steer
+  random runs away from the reset paths of cases J, K and L. **[bankside]**
 
 ## Requirement coverage
 
@@ -652,10 +682,10 @@ the model implements; it is listed only where it is the main check.
 | [TOP-PIPE-4] | every slot is one pipeline entry | VER-7, VER-13 (cases P to T; S shows that a slot which writes nothing still counts) |
 | [TOP-HAZ-1] | write-through | VER-6 (distance 3), VER-14 (debug read in the cycle of a write) |
 | [TOP-HAZ-2] | accumulator bypass | VER-6 |
-| [TOP-HAZ-3] | 2 slots between producer and consumer | VER-10 |
+| [TOP-HAZ-3] | 2 slots between producer and consumer | VER-10 (also counted across a reset: cases J, K) |
 | [TOP-HAZ-4] | MAC accumulator exempt | VER-6 |
 | [TOP-HAZ-5] | outcome when [TOP-HAZ-3] is broken | VER-10 (cases B, C) |
-| [TOP-HAZ-6] | 3 slots between bank store and read | VER-6 (distances 4, 5), VER-10 |
+| [TOP-HAZ-6] | 3 slots between bank store and read | VER-6 (distances 4, 5), VER-10 (also counted across a reset: cases L, L′) |
 | [TOP-HAZ-7] | outcome when [TOP-HAZ-6] is broken | VER-10 (cases F, G) |
 | [TOP-FP-1] | IEEE 754 binary16 | VER-4, VER-9 |
 | [TOP-FP-2] | correctly rounded, RNE | VER-4, VER-9 |
@@ -731,7 +761,13 @@ first reset) by [TOP-IF-13] and the amended [TOP-ARCH-9], which the
 [Stimulus](#stimulus) now cite, and which VER-17 checks. Both match what
 the testplan had followed from [CTRL-4] and [DP-4], so no check changed
 except that `dbg_rd_data` joins the outputs not checked before the first
-reset ends ([TOP-IF-13], item 3). No spec work is open that changes the
-checks above. The module docs' own IDs (CTRL-, DEC-, DP-, RF-, FMUL-) go in the
+reset ends ([TOP-IF-13], item 3). #125 (whether [TOP-HAZ-3] and
+[TOP-HAZ-6] count slots across a reset) is settled by
+[counting slots across a reset](../doc/theory_of_operation.md#counting-slots-across-a-reset)
+(#144): a reset ends the count. The [reference model](#reference-model)'s
+reports and the VER-10 assertions now count that way, VER-10 adds the
+directed cases J, K, L and L′, and [Stimulus](#stimulus) no longer keeps
+the gaps across resets. No spec work is open that changes the checks above.
+The module docs' own IDs (CTRL-, DEC-, DP-, RF-, FMUL-) go in the
 modules' unit testplans; this table cites them only where a top rule is
 checked there.
