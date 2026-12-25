@@ -1,0 +1,73 @@
+# bankside CI. Owner: DV (#95).
+#
+# On every PR: lint of every module with RTL, every module's `sanity` suite at
+# one fixed seed, and the system testplan check. All simulation goes through
+# the pinned wrapper src/common/util/opendv, so CI uses the same opendv image
+# (Verilator, cocotb) as every local run.
+#
+# No caching of sim/_build: every run compiles from scratch, and the regress
+# step's "built in" lines give the compile time (#95, the maintainer's
+# decision is pending on the measured time).
+name: ci
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash   # bash -eo pipefail: a failure before a `| tee` still fails the step
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # stdlib only: check_testplan.py imports re, sys and pathlib, so nothing
+      # from requirements-dev.txt is installed. 3.12 is the local .venv's.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: System testplan check
+        run: python src/top/dv/check_testplan.py
+
+      # The image the wrapper pins, pulled on its own so its time is not
+      # counted in lint's. The version is read from the wrapper, so it stays
+      # pinned in one place.
+      - name: Pull the opendv image
+        run: |
+          v=$(sed -n 's/^OPENDV_VERSION=//p' src/common/util/opendv)
+          docker pull "ghcr.io/idanhochman/opendv:$v"
+
+      - name: Lint
+        run: src/common/util/opendv lint --all
+
+      - name: Sanity suites (seed 1)
+        run: |
+          rc=0
+          src/common/util/opendv regress --all --suite sanity --seed-list 1 --out regress/ci 2>&1 | tee regress-ci.log || rc=$?
+          {
+            echo '### Sanity suites, seed 1'
+            echo '```'
+            grep -E 'built in|reused|^target|  (pass|FAIL|fail|error)|runs in' regress-ci.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
+      # On a failure: each failing run's log, seed and repro line.
+      - name: Keep the regression results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regress-ci
+          path: regress/ci/
+          if-no-files-found: ignore
