@@ -105,10 +105,10 @@ if git -C "$SRC" grep -I -l -i -E 'PIMSimulator|PIMLibrary' >/dev/null; then
 fi
 
 # --- 3. build ------------------------------------------------------------------
-say "build pim-cores (ANEMOS's sources, unchanged) and DV's layout probe"
+say "build pim-cores (ANEMOS's sources, unchanged), DV's layout probe and probe testbench"
 make --no-print-directory -s -f "$HERE/anemos.mk" -C "$BUILD" -j"$(nproc)" \
     ANEMOS="$SRC" HERE="$HERE" CXXSTD="$CXXSTD" SYSTEMC_HOME="${SYSTEMC_HOME:-}"
-echo "built $BUILD/pim-cores"
+echo "built $BUILD/pim-cores, layout and probe_tb"
 
 # --- 4. run the NOP/EXIT kernel ---------------------------------------------------
 if [ $run -eq 1 ]; then

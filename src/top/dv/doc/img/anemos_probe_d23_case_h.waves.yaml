@@ -1,0 +1,19 @@
+dump: src/top/dv/anemos/sim/run/probes/D23_ADD_1/pch_wave.fst
+run: python3 -I src/top/dv/anemos/probes/run_probes.py D23
+signals:
+  - clk
+  - RD
+  - WR
+  - {name: PC, format: dec}
+  - instr
+  - grfa_wr_en
+  - {name: grfa_wr_addr, format: dec}
+  - {name: grfa_wr_from, format: dec}
+  - grfa_out1
+from: 69993ps
+to: 106656ps
+markers:
+  - {at: 74992ps, label: ADD}
+  - {at: 78325ps, label: MOV}
+  - {at: 101656ps, label: store}
+width: 1600
