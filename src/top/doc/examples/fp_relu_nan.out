@@ -1,8 +1,12 @@
-ok   ReLU table: 11 rows match the sign-bit and value < 0 models
+ok   ReLU table: 11 rows match the sign-bit, value < 0 and bank-write models
 ok   NaN table: 7 rows match [TOP-FP-6] and the half 2.2.0 rule
+ok   NaN table: ANEMOS's model column is the half value for ADD and 'no result' for MUL (probe D4)
 ok   half 2.2.0 and NumPy (as tabled) differ on 4 of 7 NaN cases, as the spec says
 ok   ReLU rules differ on 1024 of 65536 inputs: 0x8000 and 0xFC01..0xFFFF
+ok   bankside's ReLU and ANEMOS's bank write differ on 1023 of 65536 inputs: 0xFC01..0xFFFF
 ok   ANEMOS run (anemos_fp.out): 11 ReLU and 7 NaN cases match the ANEMOS columns
 ok   NumPy column matches NumPy 2.5.1, x86_64
 ok   np.where(np.signbit(x), 0, x) == [TOP-FP-8] on all 65536 inputs
 ok   np.maximum(x, 0): -0 -> 0x8000, NaNs stay NaN (1024 inputs differ from [TOP-FP-8])
+ok   [TOP-FP-5] signed zeros: 262144 ADD and MUL results with a +0 and with a -0 operand are equal, both zeros (126978 differ only in the zero's sign) or both NaN
+ok   ReLU: +0 and -0 both give +0
