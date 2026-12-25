@@ -165,11 +165,22 @@ register files. **[bankside]** throughout, unless marked.
     on `cfg_wr_en`, and no register or CRF entry can change under a running
     program.
 
-  ANEMOS applies a host register write while a kernel runs. If an
-  instruction's write-back to the same file falls in the same cycle, the
-  decoder ORs the two writes' enables, indices and source selects bit by
-  bit (`instr_decoder.cpp`, `out_method`, at `f2d4018`; read, not run). That
-  isn't a behaviour to copy.
+  ANEMOS applies a host register write while a kernel runs (probe D17 of
+  [anemos_probes.md](../dv/doc/anemos_probes.md): a host SRF write between
+  a kernel's commands, and one inside a `NOP 8`, are both used by the
+  kernel). Its decoder would OR a host write and an instruction's write to
+  the same file in one cycle into one write (`instr_decoder.cpp`,
+  `out_method`, at `f2d4018`), but through ANEMOS's command interface the
+  two never meet. A host GRF write takes 4 bus cycles and lands 3 cycles
+  after its command; a PIM command inside those cycles cancels it (D17), so
+  every instruction is issued at least a cycle before it, and an
+  instruction's write lands at most 3 cycles after its command. A host SRF
+  or CRF write lands in its own command's cycle, and the only instruction
+  that writes an SRF, a MOV, also writes in its own command's cycle.
+  **[ANEMOS]**
+  (measured; #137) The merged write is real, but between two instructions'
+  writes ([theory of operation](theory_of_operation.md#anemoss-timing-compared)).
+  Neither is a behaviour to copy; [TOP-IF-8] stands.
 
   Worked case: a kernel's last trigger is in cycle *c* and ends it with no
   NOP slots left and `loop_active` = 0 (EXIT, say). Its last entry is in S5
