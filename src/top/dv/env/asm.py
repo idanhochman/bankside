@@ -262,11 +262,13 @@ def reads_writes(word):
     return reads, writes
 
 
-def check_rules(words, lines=None):
+def check_rules(words, lines=None, trace=None):
     """The programming rules visible in the program text: [TOP-ISA-6],
     [TOP-ISA-7] (by the text of the program) and [TOP-HAZ-3] (along the one
     run from PC 0, in slots). Illegal words are taken as the hardware runs
-    them (a one-slot NOP). Returns a list of Findings."""
+    them (a one-slot NOP). Returns a list of Findings. With `trace` a list,
+    appends (slot, pc or None for a held-over NOP 1 slot, reads, writes) for
+    each slot issued, for review pages."""
     n = len(words)
     lines = lines or [None] * n
     out = []
@@ -349,11 +351,15 @@ def check_rules(words, lines=None):
         if pc is None:
             break
         if issued is None:                      # the held-over NOP 1 slot
+            if trace is not None:
+                trace.append((slot, None, set(), set()))
             slot += 1
             continue
         held = False
         d = dec[issued]
         if d.name == "EXIT":
+            if trace is not None:
+                trace.append((slot, issued, set(), set()))
             break                               # one run ends here (plan, decision 9)
         reads, writes = rw[issued]
         for e in sorted(reads):
@@ -362,6 +368,8 @@ def check_rules(words, lines=None):
                 add("HAZ-3", issued,
                     f"reads {e[0]}[{e[1]}] {slot - ps} slot(s) after PC {pp} writes it "
                     f"(needs 3: 2 slots between)", key=(e, pp))
+        if trace is not None:
+            trace.append((slot, issued, reads, writes))
         for e in writes:
             last[e] = (slot, issued)
         slot += 1 if (d.name == "JUMP") else nslots[issued]
