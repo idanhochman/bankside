@@ -32,6 +32,11 @@ The tests are written by the tasks that write the code, each to this plan:
 Every test below has the status **planned** until its task merges it; the
 task then changes it to **pass** with the commit and the command.
 
+| Tests | Status |
+|---|---|
+| `test_isa.py`, `test_asm.py`, `test_asm_rules.py` (#113) | **pass** at `38608d8`: `.venv/bin/python -m pytest src/top/dv/unit --seed 1` ([review page](doc/asm.md)) |
+| every other test below | planned |
+
 [VER-1]: README.md#three-independent-checks
 [VER-2]: README.md#three-independent-checks
 [VER-3]: README.md#three-independent-checks
@@ -171,7 +176,11 @@ it against the yaml and the programmer's guide, never against itself.
   ≥ 1, the fall-through, and the PC wrap from 31 to 0), with the MAC
   accumulator exempt ([TOP-HAZ-4]); [TOP-ISA-6]; [TOP-ISA-7]; [TOP-ISA-14].
   [TOP-HAZ-6] and [TOP-IF-6] depend on the host and are the model's to
-  report.
+  report. As built (#113): [TOP-ISA-6] and [TOP-ISA-7] are checked on the
+  program text, and [TOP-HAZ-3] along the run. The run follows the control
+  flow slot by slot, which covers every path, because the control flow
+  doesn't depend on data. A JUMP with IMM1 = 0 has no loop body for
+  [TOP-ISA-6] (spec gap #145).
 - **For tests that need what the spec forbids** (VER-8, VER-10, VER-12):
   `allow=` waives named checks (`illegal`, `HAZ-3`, `ISA-6`, `ISA-7`,
   `ISA-14`) one by one; a `.word 0x...` line places a raw word; and
@@ -204,6 +213,7 @@ it against the yaml and the programmer's guide, never against itself.
 | `test_asm_mad_index` | the index rule: equal indices accepted, unequal rejected, bank src1 puts *j* in SRC1# (1 to 7) | [TOP-ISA-20] |
 | `test_asm_roundtrip` | random legal instructions: text → word → text and word → text → word give back the same | [TOP-ISA-1] |
 | `test_asm_errors` | one bad line per error class above, each rejected with its line and rule: crossed bank pairs, two banks, SRF_A twice in ADD, SRF_M in ADD, a MAC into GRF_A, MAD's SRC2 not SRF_A, FILL between registers, `FILL(RELU)`, `ADD(RELU)`, out-of-range indices and immediates, a JUMP outside [TOP-ISA-14], 33 lines | [TOP-ISA-2], [TOP-ISA-14], [TOP-ISA-15], [TOP-ISA-16], [TOP-ISA-17], [TOP-ISA-18], [TOP-ISA-21], [TOP-ISA-23], [TOP-ARCH-7] |
+| `test_asm_errors_length` | a program of 32 words accepted, 33 rejected on the 33rd word's line (the 33-line case of `test_asm_errors`, split out because it needs a whole program) | – |
 | `test_asm_raw_and_fields` | `.word` and `encode()` place exactly the bits asked for, ignored fields included, and report which fields are non-zero ignored ones | [TOP-ISA-1], [TOP-ISA-9], [TOP-ISA-10], [TOP-ISA-25] |
 
 ### `test_asm_rules.py`: the programming rules
@@ -668,12 +678,11 @@ Each is **[bankside]**, DV's own; the PR lists the options weighed.
 
 ## Open points
 
-- **pytest in `requirements-dev.txt`** (the user's file): needed before #113
-  can add the CI step.
-- **PyYAML in the opendv image**: `isa.py` reads the yaml, and the cocotb
-  tests of M4 import it inside opendv's image. Not checked; #113 checks it
-  with a throwaway cocotb import and, if it's missing, reports it (opendv
-  is the user's).
+- **pytest in `requirements-dev.txt`**: done (pytest 9.2.0, #140). CI
+  installs `requirements-dev.txt` and runs the CI command (#113).
+- **PyYAML in the opendv image**: checked by #113 with a throwaway cocotb
+  test at opendv 0.1.6. The image has PyYAML 6.0.3 and NumPy 2.5.1, under
+  Python 3.12.3.
 - **#125**: whether [TOP-HAZ-3] and [TOP-HAZ-6] count slots across a reset.
   Until it is settled the model reports by the literal rule (slots counted
   across a reset), and the random generator keeps the gaps across resets,
