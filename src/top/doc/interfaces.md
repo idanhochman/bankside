@@ -359,7 +359,7 @@ repo root: `.venv/bin/python src/top/doc/examples/busy_trace.py` (output
 check fails or a table here differs from the script's).
 
 **Timing diagrams.** Figure 1 above shows the unit before its first reset
-([TOP-IF-13]), Figure 2 shows `busy` (case P), and Figure 5 in
+([TOP-IF-13]), Figure 2 shows `busy` (case P), and Figure 6 in
 the [theory of operation](theory_of_operation.md#why-the-distance-is-4)
 shows a bank store and a load of its column on the same edge (case E,
 [TOP-IF-2], [TOP-IF-3]). They are drawn from the spec. Waveforms of the RTL
