@@ -15,11 +15,11 @@ and checks that:
      compiled and run) agrees with the ANEMOS models and the tables;
   4. with --numpy: the NumPy column matches NumPy on this host, and
      np.where(np.signbit(x), 0, x) matches [TOP-FP-8] on all 65536 inputs.
-     Needs NumPy, which .venv lacks.
+     Needs NumPy (in .venv, from requirements-dev.txt).
 
 Run from the repo root:
   .venv/bin/python src/top/doc/examples/fp_relu_nan.py
-  python3 src/top/doc/examples/fp_relu_nan.py --numpy --anemos src/top/doc/examples/anemos_fp.out
+  .venv/bin/python src/top/doc/examples/fp_relu_nan.py --numpy --anemos src/top/doc/examples/anemos_fp.out
 
 Exits non-zero if any check fails.
 """

@@ -45,11 +45,15 @@ Checks, all pure Python unless marked:
 
 Run from the repo root:
   .venv/bin/python src/fp16_add/doc/examples/fadd_check.py
-  python3 src/fp16_add/doc/examples/fadd_check.py --numpy --exhaustive \
+  .venv/bin/python src/fp16_add/doc/examples/fadd_check.py --numpy --exhaustive \
       --anemos src/fp16_add/doc/examples/anemos_fadd.out
-  python3 src/fp16_add/doc/examples/fadd_check.py --print-pairs   # input for anemos_fadd
+  .venv/bin/python src/fp16_add/doc/examples/fadd_check.py --print-pairs   # input for anemos_fadd
 
 Exits non-zero if any check fails.
+
+Importing the module runs no check and only defines the models: spec_add,
+model_add, double_round and the helpers, and vec_model (which needs numpy
+assigned to the module's np, and the BITLEN table that main() builds, first).
 """
 
 import argparse
@@ -61,15 +65,6 @@ import sys
 from fractions import Fraction
 
 DOC = pathlib.Path(__file__).resolve().parent.parent / "README.md"
-
-ap = argparse.ArgumentParser()
-ap.add_argument("--numpy", action="store_true", help="check against NumPy float16")
-ap.add_argument("--exhaustive", action="store_true",
-                help="all 2^32 pairs against NumPy (needs NumPy, several minutes)")
-ap.add_argument("--anemos", type=pathlib.Path, help="output of anemos_fadd.cpp")
-ap.add_argument("--print-pairs", action="store_true",
-                help="print the worked-case operand pairs, one 'a b' per line, and exit")
-args = ap.parse_args()
 
 failures = 0
 
@@ -278,21 +273,6 @@ def hexcell(c):
     return int(m.group(1), 16) if m else None
 
 
-cases, dr_rows = [], []
-for r in doc_tables():
-    a, b, s = hexcell(r["`a`"]), hexcell(r["`b`"]), hexcell(r["`s`"])
-    if a is None or b is None or s is None:
-        print("FAIL unparsed row", r)
-        failures += 1
-        continue
-    (dr_rows if "float32 sum" in r else cases).append((r.get("#", "?"), a, b, s, r))
-
-if args.print_pairs:
-    for _, a, b, _, _ in cases:
-        print(f"0x{a:04X} 0x{b:04X}")
-    sys.exit(0)
-
-
 def exact_cell(c):
     """'k', 'k/d', 'k·2^e' or '2^e', with an optional leading minus, as a Fraction."""
     m = re.fullmatch(r"(−?)(?:(\d+(?:/\d+)?)(?:·|$))?(?:2\^(−?\d+))?", c)
@@ -308,33 +288,8 @@ def finite(x):
     return not (is_nan(x) or is_inf(x))
 
 
-print("== 1. Worked cases in README.md")
-check(len(cases) >= 40, f"the worked-case table has {len(cases)} rows")
-bad = [(n, a, b, s, spec_add(a, b), model_add(a, b)) for n, a, b, s, _ in cases
-       if not (spec_add(a, b) == s == model_add(a, b))]
-check(not bad, "every row's s equals spec_add and model_add",
-      [f"#{n}: 0x{a:04X} + 0x{b:04X}: doc 0x{s:04X}, spec 0x{p:04X}, model 0x{m:04X}"
-       for n, a, b, s, p, m in bad])
-exact_ok, n_finite = 0, 0
-for n, a, b, s, r in cases:
-    if not (finite(a) and finite(b)):
-        continue
-    n_finite += 1
-    col = r.get("Exact sum", "").strip("`")
-    want = exact_cell(col)
-    if want is None:
-        check(False, f"#{n}: exact sum column {col!r} unparsed")
-    elif want != value(a) + value(b):
-        check(False, f"#{n}: exact sum column {col} is {value(a) + value(b)}")
-    else:
-        exact_ok += 1
-check(exact_ok == n_finite, f"the exact-sum column is right on all {exact_ok} finite rows")
-bad = [n for n, a, b, s, _ in cases if model_add(b, a) != s]
-check(not bad, "every row gives the same s with the operands swapped", bad)
-
 # ----------------------------------------------------------- structured classes
 
-print("== 2. Structured classes, model_add against spec_add")
 SPECIALS = [0x0000, 0x8000, 0x7C00, 0xFC00,                       # zeros, Infs
             0x7C01, 0x7D55, 0x7DFF, 0x7E00, 0x7FFF,               # +NaNs: sNaN, qNaN
             0xFC01, 0xFDFF, 0xFE00, 0xFFFF]                       # -NaNs
@@ -450,43 +405,9 @@ CLASSES = [
     ("C6 random: 200000 uniform, 100000 finite non-zero", c6),
     ("C7 inexact float32 sums: a in 2^-1..2^15 x b 13 to 15 binades below", c7),
 ]
-inexact_by_class = {}
-for name, gen in CLASSES:
-    inexact_by_class[name.split()[0]] = run_class(name, gen())
-check(inexact_by_class["C7"] > 0, "C7 has inexact float32 sums, so it tests the argument")
 
-# C5: every exact tie between a in [1, 2) and b = (1024 + mb) * 2^(-d-10), d = 1..11,
-# same sign. In units of b's quantum the exact sum is T = Ma * 2^d + Mb; the result's
-# quantum is 2^(bitlength(T) - 11) units.
-ties_up = ties_down = 0
-bad = []
-for d in range(1, 12):
-    for ma in range(1024):
-        a = 0x3C00 | ma
-        base = (1024 | ma) << d
-        for mb in range(1024):
-            T = base + (1024 | mb)
-            sh = T.bit_length() - 11
-            if (T & ((1 << sh) - 1)) != 1 << (sh - 1):
-                continue
-            b = ((15 - d) << 10) | mb
-            m = model_add(a, b)
-            if m != spec_add(a, b) or m != model_add(b, a):
-                bad.append(f"0x{a:04X} + 0x{b:04X}")
-            if m & 1:
-                bad.append(f"0x{a:04X} + 0x{b:04X}: tie not to even")
-            if (T >> sh) & 1:
-                ties_up += 1
-            else:
-                ties_down += 1
-check(not bad and ties_up > 0 and ties_down > 0,
-      f"C5 every tie of a in [1, 2) + b in [2^-11, 1), same sign: {ties_up + ties_down} ties, "
-      f"{ties_up} round up (odd below), {ties_down} round down (even below), all to even",
-      bad[:5])
 
-# ------------------------------------------------- 3. the double-rounding table
-
-print("== 3. Double rounding: the doc's table")
+# ------------------------------------------------- the double-rounding table
 
 
 def round_bits(v, p):
@@ -504,31 +425,9 @@ def round_bits(v, p):
     return sgn * n * q
 
 
-check(len(dr_rows) >= 4, f"the double-rounding table has {len(dr_rows)} rows")
-bad = []
-for n, a, b, s, r in dr_rows:
-    v = value(a) + value(b)
-    w = Fraction(f32(float(v)))
-    if spec_add(a, b) != s or double_round(a, b) != s:
-        bad.append(f"#{n}: s")
-    col32 = r["float32 sum"].strip("`")
-    exact32 = col32.startswith("exact")
-    if exact32 != (w == v):
-        bad.append(f"#{n}: float32 column says exact={exact32}, is {w == v}")
-    if not exact32 and exact_cell(col32) != w:
-        bad.append(f"#{n}: float32 column {col32}, float32 sum is {w}")
-    col12 = r.get("Through 12 bits", "")
-    if col12:
-        got = round_rne(round_bits(v, 12))
-        if hexcell(col12) != got:
-            bad.append(f"#{n}: 12-bit column {col12}, gives 0x{got:04X}")
-check(not bad, "every row: s, the float32 sum column, the 12-bit column", bad)
-
 # ------------------------------------------------------------------- NumPy
 
 np = None
-if args.numpy or args.exhaustive:
-    import numpy as np
 
 
 def np_add(a, b):
@@ -537,34 +436,6 @@ def np_add(a, b):
     y = np.asarray(b, dtype=np.uint16).view(np.float16)
     with np.errstate(all="ignore"):
         return (x + y).view(np.uint16)
-
-
-if args.numpy:
-    print(f"== 4. NumPy {np.__version__} float16")
-    A = np.array([c[1] for c in cases], dtype=np.uint16)
-    B = np.array([c[2] for c in cases], dtype=np.uint16)
-    R = np_add(A, B)
-    bad = []
-    for (n, a, b, s, r), q in zip(cases, R.tolist()):
-        if is_nan(s) != is_nan(q) or (not is_nan(s) and s != q):
-            bad.append(f"#{n}: 0x{a:04X} + 0x{b:04X}: doc 0x{s:04X}, NumPy 0x{q:04X}")
-        col = r.get("NumPy", "")
-        if hexcell(col) != q:
-            bad.append(f"#{n}: NumPy column {col}, NumPy gives 0x{q:04X}")
-    check(not bad, "the worked cases equal NumPy (a NaN as a class) and the NumPy column", bad)
-
-    for name, gen in CLASSES:
-        pairs = list(gen())
-        A = np.array([p[0] for p in pairs], dtype=np.uint16)
-        B = np.array([p[1] for p in pairs], dtype=np.uint16)
-        R = np_add(A, B).tolist()
-        bad = []
-        for (a, b), q in zip(pairs, R):
-            m = model_add(a, b)
-            if is_nan(m) != is_nan(q) or (not is_nan(m) and m != q):
-                bad.append(f"0x{a:04X} + 0x{b:04X}: model 0x{m:04X}, NumPy 0x{q:04X}")
-        check(not bad, f"{name.split()[0]}: model_add = NumPy on all {len(pairs)} pairs "
-              "(NaN as a class)", bad[:5])
 
 
 BITLEN = None
@@ -611,145 +482,288 @@ def vec_model(a, b):
     return out.astype(np.uint16)
 
 
-if args.exhaustive:
-    print("== 5. All 2^32 pairs: vectorised model_add against NumPy float16")
-    BITLEN = np.zeros(1 << 15, dtype=np.int64)
-    for k in range(15):
-        BITLEN[1 << k:] = k + 1
-    Ball = np.arange(0x10000, dtype=np.uint32).astype(np.uint16)
-    Bf32 = Ball.view(np.float16).astype(np.float32)
-    Bf64 = Ball.view(np.float16).astype(np.float64)
-    STEP = 16
-    mism = {"NumPy +": 0, "float32 path": 0, "float64 once": 0}
-    examples = []
-    counts = {"zero": 0, "subnormal": 0, "normal": 0, "Inf": 0, "NaN": 0}
-    neg_zero = pos_zero = 0
-    nan_bits_ok = True
-    noncomm = 0
-    inexact32 = 0
-    K = np.uint64(0x9E3779B97F4A7C15)
-    digest = 0
+# ------------------------------------------------------------------- the checks
 
-    def differs(M, Q):
-        mn = (M & 0x7FFF) > 0x7C00
-        qn = (Q & 0x7FFF) > 0x7C00
-        return (mn != qn) | (~mn & (M != Q))
 
-    for a0 in range(0, 0x10000, STEP):
-        A = np.repeat(np.arange(a0, a0 + STEP, dtype=np.uint32).astype(np.uint16), 0x10000)
-        B = np.tile(Ball, STEP)
-        M = vec_model(A, B)
-        x16 = A.view(np.float16)
-        Af32 = x16.astype(np.float32)
-        Af64 = x16.astype(np.float64)
-        B32, B64 = np.tile(Bf32, STEP), np.tile(Bf64, STEP)
-        with np.errstate(all="ignore"):
-            s32 = Af32 + B32
-            s64 = Af64 + B64                                # exact
-            refs = {"NumPy +": np_add(A, B),
-                    "float32 path": s32.astype(np.float16).view(np.uint16),
-                    "float64 once": s64.astype(np.float16).view(np.uint16)}
-        fin = np.isfinite(s64)
-        inexact32 += int((fin & (s32.astype(np.float64) != s64)).sum())
-        for key, Q in refs.items():
-            df = differs(M, Q)
-            k = int(df.sum())
-            if k:
-                mism[key] += k
-                for i in np.nonzero(df)[0][:3]:
-                    examples.append(f"{key}: 0x{int(A[i]):04X} + 0x{int(B[i]):04X}: "
-                                    f"model 0x{int(M[i]):04X}, ref 0x{int(Q[i]):04X}")
-        mn = (M & 0x7FFF) > 0x7C00
-        if mn.any() and not (M[mn] == CANON_NAN).all():
-            nan_bits_ok = False
-        mag = M & 0x7FFF
-        counts["NaN"] += int(mn.sum())
-        counts["Inf"] += int((mag == 0x7C00).sum())
-        counts["zero"] += int((mag == 0).sum())
-        counts["subnormal"] += int(((mag > 0) & (mag < 0x0400)).sum())
-        counts["normal"] += int(((mag >= 0x0400) & (mag < 0x7C00)).sum())
-        neg_zero += int((M == 0x8000).sum())
-        pos_zero += int((M == 0x0000).sum())
-        # the digest of anemos_fadd.cpp: sum of (r + 1) * ((a << 16 | b) * K + 1) mod 2^64
-        idx = (A.astype(np.uint64) << np.uint64(16)) | B.astype(np.uint64)
-        w = idx * K + np.uint64(1)
-        digest = (digest + int(np.sum((M.astype(np.uint64) + np.uint64(1)) * w,
-                                      dtype=np.uint64))) % (1 << 64)
-        noncomm += int((vec_model(B, A) != M).sum())
-    total = sum(counts.values())
-    check(total == 1 << 32, f"{total} pairs")
-    for key, k in mism.items():
-        check(k == 0, f"vectorised model_add = {key} on every pair (NaN as a class): {k} differ",
-              [e for e in examples if e.startswith(key)][:5])
-    check(inexact32 > 0, f"{inexact32} pairs have an inexact float32 sum (the double rounding "
-          "of NumPy's path happens), and the float32 path still equals the model on all")
-    check(nan_bits_ok, "every NaN result of the model is 0x7E00")
-    check(noncomm == 0, f"s(a, b) = s(b, a) bit for bit on every pair: {noncomm} differ")
-    check(neg_zero == 1, f"-0 is the result of exactly one pair, -0 + -0: {neg_zero}")
-    print(f"       +0 results: {pos_zero}")
-    model_digest = digest
-    print(f"       digest of the model's results: {model_digest}")
-    print("       result classes: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
-    n_nonnan = 0x10000 - 2 * 1023
-    exp_nan = (1 << 32) - n_nonnan ** 2 + 2
-    check(counts["NaN"] == exp_nan,
-          f"NaN results = pairs with a NaN operand + the 2 Inf - Inf pairs = {exp_nan}")
+def main():
+    global failures, np, BITLEN
 
-# ------------------------------------------------------------------- ANEMOS
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--numpy", action="store_true", help="check against NumPy float16")
+    ap.add_argument("--exhaustive", action="store_true",
+                    help="all 2^32 pairs against NumPy (needs NumPy, several minutes)")
+    ap.add_argument("--anemos", type=pathlib.Path, help="output of anemos_fadd.cpp")
+    ap.add_argument("--print-pairs", action="store_true",
+                    help="print the worked-case operand pairs, one 'a b' per line, and exit")
+    args = ap.parse_args()
 
-if args.anemos:
-    print(f"== 6. ANEMOS half 2.2.0, from {args.anemos.name}")
-    kv, diffs, case_out, inv_bits = {}, [], {}, {}
-    for line in args.anemos.read_text().splitlines():
-        f = line.split()
-        if not f:
+    cases, dr_rows = [], []
+    for r in doc_tables():
+        a, b, s = hexcell(r["`a`"]), hexcell(r["`b`"]), hexcell(r["`s`"])
+        if a is None or b is None or s is None:
+            print("FAIL unparsed row", r)
+            failures += 1
             continue
-        if f[0] in ("differ", "dr_differ") and len(f) > 2:
-            diffs.append(line)
-        elif f[0] == "case":
-            case_out[(int(f[1], 16), int(f[2], 16))] = int(f[3], 16)
-        elif f[0] == "nan_invalid_bits":
-            inv_bits[int(f[1], 16)] = int(f[2])
-        else:
-            kv[f[0]] = int(f[1])
-    check(kv.get("pairs") == 1 << 32, f"ANEMOS ran all 2^32 pairs: {kv.get('pairs')}")
-    n_nonnan = 0x10000 - 2046
-    exp_nan = (1 << 32) - n_nonnan ** 2 + 2
-    check(kv.get("differ") == 0 and not [d for d in diffs if d.startswith("differ")],
-          f"ANEMOS = the one-rounding reference on every non-NaN result, signs of zero "
-          f"included: {kv.get('differ')} differ", diffs[:5])
-    check(kv.get("nan_both") == exp_nan,
-          f"ANEMOS gives a NaN exactly where the spec does: {kv.get('nan_both')} = {exp_nan}")
-    check(kv.get("ref_neg_zero_results") == 1,
-          f"the reference gives -0 on exactly one pair: {kv.get('ref_neg_zero_results')}")
-    check(kv.get("f32_inexact", 0) > 0 and kv.get("dr_differ") == 0
-          and kv.get("dr_nan_mismatch") == 0,
-          f"GCC float path: {kv.get('f32_inexact')} inexact float sums, "
-          f"{kv.get('dr_differ')} results differ from one rounding")
-    if args.exhaustive:
-        check(kv.get("f32_inexact") == inexact32,
-              f"the same count of inexact float32 sums as NumPy's: {inexact32}")
-        for key in ("digest_anemos", "digest_ref", "digest_ref32"):
-            check(kv.get(key) == model_digest,
-                  f"{key}: the 2^32 results, NaN as 0x7E00, have the digest of "
-                  f"bankside's model: {kv.get(key)}")
-    check(inv_bits == {0x7FFF: 2}, f"ANEMOS's NaN for Inf - Inf (2 pairs) is 0x7FFF: {inv_bits}")
-    check(kv.get("nan_operand_distinct_bits", 0) > 1,
-          f"ANEMOS's NaN for a NaN operand is not one pattern: "
-          f"{kv.get('nan_operand_distinct_bits')} distinct patterns (propagated)")
-    bad = []
+        (dr_rows if "float32 sum" in r else cases).append((r.get("#", "?"), a, b, s, r))
+
+    if args.print_pairs:
+        for _, a, b, _, _ in cases:
+            print(f"0x{a:04X} 0x{b:04X}")
+        sys.exit(0)
+
+    print("== 1. Worked cases in README.md")
+    check(len(cases) >= 40, f"the worked-case table has {len(cases)} rows")
+    bad = [(n, a, b, s, spec_add(a, b), model_add(a, b)) for n, a, b, s, _ in cases
+           if not (spec_add(a, b) == s == model_add(a, b))]
+    check(not bad, "every row's s equals spec_add and model_add",
+          [f"#{n}: 0x{a:04X} + 0x{b:04X}: doc 0x{s:04X}, spec 0x{p:04X}, model 0x{m:04X}"
+           for n, a, b, s, p, m in bad])
+    exact_ok, n_finite = 0, 0
     for n, a, b, s, r in cases:
-        q = case_out.get((a, b))
-        if q is None:
-            bad.append(f"#{n}: not in the ANEMOS output")
+        if not (finite(a) and finite(b)):
             continue
-        if is_nan(s) != is_nan(q) or (not is_nan(s) and s != q):
-            bad.append(f"#{n}: 0x{a:04X} + 0x{b:04X}: spec 0x{s:04X}, ANEMOS 0x{q:04X}")
-        col = r.get("ANEMOS", "")
-        want = hexcell(col) if hexcell(col) is not None else (s if col == "same" else None)
-        if want != q:
-            bad.append(f"#{n}: ANEMOS column {col!r}, ANEMOS gives 0x{q:04X}")
-    check(not bad, "every worked case matches ANEMOS's run and the ANEMOS column", bad)
+        n_finite += 1
+        col = r.get("Exact sum", "").strip("`")
+        want = exact_cell(col)
+        if want is None:
+            check(False, f"#{n}: exact sum column {col!r} unparsed")
+        elif want != value(a) + value(b):
+            check(False, f"#{n}: exact sum column {col} is {value(a) + value(b)}")
+        else:
+            exact_ok += 1
+    check(exact_ok == n_finite, f"the exact-sum column is right on all {exact_ok} finite rows")
+    bad = [n for n, a, b, s, _ in cases if model_add(b, a) != s]
+    check(not bad, "every row gives the same s with the operands swapped", bad)
 
-print("PASS" if failures == 0 else f"{failures} check(s) FAILED")
-sys.exit(1 if failures else 0)
+    print("== 2. Structured classes, model_add against spec_add")
+
+    inexact_by_class = {}
+    for name, gen in CLASSES:
+        inexact_by_class[name.split()[0]] = run_class(name, gen())
+    check(inexact_by_class["C7"] > 0, "C7 has inexact float32 sums, so it tests the argument")
+
+    # C5: every exact tie between a in [1, 2) and b = (1024 + mb) * 2^(-d-10), d = 1..11,
+    # same sign. In units of b's quantum the exact sum is T = Ma * 2^d + Mb; the result's
+    # quantum is 2^(bitlength(T) - 11) units.
+    ties_up = ties_down = 0
+    bad = []
+    for d in range(1, 12):
+        for ma in range(1024):
+            a = 0x3C00 | ma
+            base = (1024 | ma) << d
+            for mb in range(1024):
+                T = base + (1024 | mb)
+                sh = T.bit_length() - 11
+                if (T & ((1 << sh) - 1)) != 1 << (sh - 1):
+                    continue
+                b = ((15 - d) << 10) | mb
+                m = model_add(a, b)
+                if m != spec_add(a, b) or m != model_add(b, a):
+                    bad.append(f"0x{a:04X} + 0x{b:04X}")
+                if m & 1:
+                    bad.append(f"0x{a:04X} + 0x{b:04X}: tie not to even")
+                if (T >> sh) & 1:
+                    ties_up += 1
+                else:
+                    ties_down += 1
+    check(not bad and ties_up > 0 and ties_down > 0,
+          f"C5 every tie of a in [1, 2) + b in [2^-11, 1), same sign: {ties_up + ties_down} ties, "
+          f"{ties_up} round up (odd below), {ties_down} round down (even below), all to even",
+          bad[:5])
+
+    print("== 3. Double rounding: the doc's table")
+
+    check(len(dr_rows) >= 4, f"the double-rounding table has {len(dr_rows)} rows")
+    bad = []
+    for n, a, b, s, r in dr_rows:
+        v = value(a) + value(b)
+        w = Fraction(f32(float(v)))
+        if spec_add(a, b) != s or double_round(a, b) != s:
+            bad.append(f"#{n}: s")
+        col32 = r["float32 sum"].strip("`")
+        exact32 = col32.startswith("exact")
+        if exact32 != (w == v):
+            bad.append(f"#{n}: float32 column says exact={exact32}, is {w == v}")
+        if not exact32 and exact_cell(col32) != w:
+            bad.append(f"#{n}: float32 column {col32}, float32 sum is {w}")
+        col12 = r.get("Through 12 bits", "")
+        if col12:
+            got = round_rne(round_bits(v, 12))
+            if hexcell(col12) != got:
+                bad.append(f"#{n}: 12-bit column {col12}, gives 0x{got:04X}")
+    check(not bad, "every row: s, the float32 sum column, the 12-bit column", bad)
+
+    if args.numpy or args.exhaustive:
+        import numpy as np
+
+    if args.numpy:
+        print(f"== 4. NumPy {np.__version__} float16")
+        A = np.array([c[1] for c in cases], dtype=np.uint16)
+        B = np.array([c[2] for c in cases], dtype=np.uint16)
+        R = np_add(A, B)
+        bad = []
+        for (n, a, b, s, r), q in zip(cases, R.tolist()):
+            if is_nan(s) != is_nan(q) or (not is_nan(s) and s != q):
+                bad.append(f"#{n}: 0x{a:04X} + 0x{b:04X}: doc 0x{s:04X}, NumPy 0x{q:04X}")
+            col = r.get("NumPy", "")
+            if hexcell(col) != q:
+                bad.append(f"#{n}: NumPy column {col}, NumPy gives 0x{q:04X}")
+        check(not bad, "the worked cases equal NumPy (a NaN as a class) and the NumPy column", bad)
+
+        for name, gen in CLASSES:
+            pairs = list(gen())
+            A = np.array([p[0] for p in pairs], dtype=np.uint16)
+            B = np.array([p[1] for p in pairs], dtype=np.uint16)
+            R = np_add(A, B).tolist()
+            bad = []
+            for (a, b), q in zip(pairs, R):
+                m = model_add(a, b)
+                if is_nan(m) != is_nan(q) or (not is_nan(m) and m != q):
+                    bad.append(f"0x{a:04X} + 0x{b:04X}: model 0x{m:04X}, NumPy 0x{q:04X}")
+            check(not bad, f"{name.split()[0]}: model_add = NumPy on all {len(pairs)} pairs "
+                  "(NaN as a class)", bad[:5])
+
+    if args.exhaustive:
+        print("== 5. All 2^32 pairs: vectorised model_add against NumPy float16")
+        BITLEN = np.zeros(1 << 15, dtype=np.int64)
+        for k in range(15):
+            BITLEN[1 << k:] = k + 1
+        Ball = np.arange(0x10000, dtype=np.uint32).astype(np.uint16)
+        Bf32 = Ball.view(np.float16).astype(np.float32)
+        Bf64 = Ball.view(np.float16).astype(np.float64)
+        STEP = 16
+        mism = {"NumPy +": 0, "float32 path": 0, "float64 once": 0}
+        examples = []
+        counts = {"zero": 0, "subnormal": 0, "normal": 0, "Inf": 0, "NaN": 0}
+        neg_zero = pos_zero = 0
+        nan_bits_ok = True
+        noncomm = 0
+        inexact32 = 0
+        K = np.uint64(0x9E3779B97F4A7C15)
+        digest = 0
+
+        def differs(M, Q):
+            mn = (M & 0x7FFF) > 0x7C00
+            qn = (Q & 0x7FFF) > 0x7C00
+            return (mn != qn) | (~mn & (M != Q))
+
+        for a0 in range(0, 0x10000, STEP):
+            A = np.repeat(np.arange(a0, a0 + STEP, dtype=np.uint32).astype(np.uint16), 0x10000)
+            B = np.tile(Ball, STEP)
+            M = vec_model(A, B)
+            x16 = A.view(np.float16)
+            Af32 = x16.astype(np.float32)
+            Af64 = x16.astype(np.float64)
+            B32, B64 = np.tile(Bf32, STEP), np.tile(Bf64, STEP)
+            with np.errstate(all="ignore"):
+                s32 = Af32 + B32
+                s64 = Af64 + B64                                # exact
+                refs = {"NumPy +": np_add(A, B),
+                        "float32 path": s32.astype(np.float16).view(np.uint16),
+                        "float64 once": s64.astype(np.float16).view(np.uint16)}
+            fin = np.isfinite(s64)
+            inexact32 += int((fin & (s32.astype(np.float64) != s64)).sum())
+            for key, Q in refs.items():
+                df = differs(M, Q)
+                k = int(df.sum())
+                if k:
+                    mism[key] += k
+                    for i in np.nonzero(df)[0][:3]:
+                        examples.append(f"{key}: 0x{int(A[i]):04X} + 0x{int(B[i]):04X}: "
+                                        f"model 0x{int(M[i]):04X}, ref 0x{int(Q[i]):04X}")
+            mn = (M & 0x7FFF) > 0x7C00
+            if mn.any() and not (M[mn] == CANON_NAN).all():
+                nan_bits_ok = False
+            mag = M & 0x7FFF
+            counts["NaN"] += int(mn.sum())
+            counts["Inf"] += int((mag == 0x7C00).sum())
+            counts["zero"] += int((mag == 0).sum())
+            counts["subnormal"] += int(((mag > 0) & (mag < 0x0400)).sum())
+            counts["normal"] += int(((mag >= 0x0400) & (mag < 0x7C00)).sum())
+            neg_zero += int((M == 0x8000).sum())
+            pos_zero += int((M == 0x0000).sum())
+            # the digest of anemos_fadd.cpp: sum of (r + 1) * ((a << 16 | b) * K + 1) mod 2^64
+            idx = (A.astype(np.uint64) << np.uint64(16)) | B.astype(np.uint64)
+            w = idx * K + np.uint64(1)
+            digest = (digest + int(np.sum((M.astype(np.uint64) + np.uint64(1)) * w,
+                                          dtype=np.uint64))) % (1 << 64)
+            noncomm += int((vec_model(B, A) != M).sum())
+        total = sum(counts.values())
+        check(total == 1 << 32, f"{total} pairs")
+        for key, k in mism.items():
+            check(k == 0, f"vectorised model_add = {key} on every pair (NaN as a class): {k} differ",
+                  [e for e in examples if e.startswith(key)][:5])
+        check(inexact32 > 0, f"{inexact32} pairs have an inexact float32 sum (the double rounding "
+              "of NumPy's path happens), and the float32 path still equals the model on all")
+        check(nan_bits_ok, "every NaN result of the model is 0x7E00")
+        check(noncomm == 0, f"s(a, b) = s(b, a) bit for bit on every pair: {noncomm} differ")
+        check(neg_zero == 1, f"-0 is the result of exactly one pair, -0 + -0: {neg_zero}")
+        print(f"       +0 results: {pos_zero}")
+        model_digest = digest
+        print(f"       digest of the model's results: {model_digest}")
+        print("       result classes: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
+        n_nonnan = 0x10000 - 2 * 1023
+        exp_nan = (1 << 32) - n_nonnan ** 2 + 2
+        check(counts["NaN"] == exp_nan,
+              f"NaN results = pairs with a NaN operand + the 2 Inf - Inf pairs = {exp_nan}")
+
+    if args.anemos:
+        print(f"== 6. ANEMOS half 2.2.0, from {args.anemos.name}")
+        kv, diffs, case_out, inv_bits = {}, [], {}, {}
+        for line in args.anemos.read_text().splitlines():
+            f = line.split()
+            if not f:
+                continue
+            if f[0] in ("differ", "dr_differ") and len(f) > 2:
+                diffs.append(line)
+            elif f[0] == "case":
+                case_out[(int(f[1], 16), int(f[2], 16))] = int(f[3], 16)
+            elif f[0] == "nan_invalid_bits":
+                inv_bits[int(f[1], 16)] = int(f[2])
+            else:
+                kv[f[0]] = int(f[1])
+        check(kv.get("pairs") == 1 << 32, f"ANEMOS ran all 2^32 pairs: {kv.get('pairs')}")
+        n_nonnan = 0x10000 - 2046
+        exp_nan = (1 << 32) - n_nonnan ** 2 + 2
+        check(kv.get("differ") == 0 and not [d for d in diffs if d.startswith("differ")],
+              f"ANEMOS = the one-rounding reference on every non-NaN result, signs of zero "
+              f"included: {kv.get('differ')} differ", diffs[:5])
+        check(kv.get("nan_both") == exp_nan,
+              f"ANEMOS gives a NaN exactly where the spec does: {kv.get('nan_both')} = {exp_nan}")
+        check(kv.get("ref_neg_zero_results") == 1,
+              f"the reference gives -0 on exactly one pair: {kv.get('ref_neg_zero_results')}")
+        check(kv.get("f32_inexact", 0) > 0 and kv.get("dr_differ") == 0
+              and kv.get("dr_nan_mismatch") == 0,
+              f"GCC float path: {kv.get('f32_inexact')} inexact float sums, "
+              f"{kv.get('dr_differ')} results differ from one rounding")
+        if args.exhaustive:
+            check(kv.get("f32_inexact") == inexact32,
+                  f"the same count of inexact float32 sums as NumPy's: {inexact32}")
+            for key in ("digest_anemos", "digest_ref", "digest_ref32"):
+                check(kv.get(key) == model_digest,
+                      f"{key}: the 2^32 results, NaN as 0x7E00, have the digest of "
+                      f"bankside's model: {kv.get(key)}")
+        check(inv_bits == {0x7FFF: 2}, f"ANEMOS's NaN for Inf - Inf (2 pairs) is 0x7FFF: {inv_bits}")
+        check(kv.get("nan_operand_distinct_bits", 0) > 1,
+              f"ANEMOS's NaN for a NaN operand is not one pattern: "
+              f"{kv.get('nan_operand_distinct_bits')} distinct patterns (propagated)")
+        bad = []
+        for n, a, b, s, r in cases:
+            q = case_out.get((a, b))
+            if q is None:
+                bad.append(f"#{n}: not in the ANEMOS output")
+                continue
+            if is_nan(s) != is_nan(q) or (not is_nan(s) and s != q):
+                bad.append(f"#{n}: 0x{a:04X} + 0x{b:04X}: spec 0x{s:04X}, ANEMOS 0x{q:04X}")
+            col = r.get("ANEMOS", "")
+            want = hexcell(col) if hexcell(col) is not None else (s if col == "same" else None)
+            if want != q:
+                bad.append(f"#{n}: ANEMOS column {col!r}, ANEMOS gives 0x{q:04X}")
+        check(not bad, "every worked case matches ANEMOS's run and the ANEMOS column", bad)
+
+    print("PASS" if failures == 0 else f"{failures} check(s) FAILED")
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

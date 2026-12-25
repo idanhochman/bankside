@@ -24,7 +24,7 @@
 // (the sweep takes a few minutes):
 //   A=<cnm_framework>
 //   g++ -std=c++17 -O2 -I $A/src src/fp16_add/doc/examples/anemos_fadd.cpp -lsystemc -o <scratch>/anemos_fadd
-//   python3 src/fp16_add/doc/examples/fadd_check.py --print-pairs \
+//   .venv/bin/python src/fp16_add/doc/examples/fadd_check.py --print-pairs \
 //     | SYSTEMC_DISABLE_COPYRIGHT_MESSAGE=1 <scratch>/anemos_fadd > src/fp16_add/doc/examples/anemos_fadd.out
 //
 // fadd_check.py --anemos reads the output (with --exhaustive it also compares

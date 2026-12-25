@@ -468,13 +468,14 @@ Rerun from the repo root:
 
 ```
 .venv/bin/python src/fp16_add/doc/examples/fadd_check.py
-python3 src/fp16_add/doc/examples/fadd_check.py --numpy --exhaustive --anemos src/fp16_add/doc/examples/anemos_fadd.out
+.venv/bin/python src/fp16_add/doc/examples/fadd_check.py --numpy --exhaustive --anemos src/fp16_add/doc/examples/anemos_fadd.out
 ```
 
 The first line needs only the standard library (a few minutes); the second
-also needs NumPy, which `.venv` lacks. The saved output came from the system
-`python3` (CPython 3.12.3, NumPy 2.5.1, x86-64), and the 2³² sweep took about
-30 minutes. Output:
+also needs NumPy (in `.venv`, NumPy 2.5.1 from `requirements-dev.txt`), and
+the 2³² sweep takes about 30 minutes. The saved output is from CPython 3.12.3
+on x86-64. Importing the script runs no check: `import fadd_check` only
+defines the models. Output:
 [examples/fadd_check.out](examples/fadd_check.out), from the second line.
 The script exits non-zero if any check fails. What it covers:
 
@@ -530,6 +531,6 @@ Rerun (needs SystemC; 2.3.4 was used; the sweep takes a few minutes):
 ```
 A=<cnm_framework>
 g++ -std=c++17 -O2 -I $A/src src/fp16_add/doc/examples/anemos_fadd.cpp -lsystemc -o <scratch>/anemos_fadd
-python3 src/fp16_add/doc/examples/fadd_check.py --print-pairs \
+.venv/bin/python src/fp16_add/doc/examples/fadd_check.py --print-pairs \
   | SYSTEMC_DISABLE_COPYRIGHT_MESSAGE=1 <scratch>/anemos_fadd > src/fp16_add/doc/examples/anemos_fadd.out
 ```
