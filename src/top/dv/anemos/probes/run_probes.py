@@ -8,7 +8,8 @@ both" list. Each probe runs a small kernel on the local ANEMOS build and
 checks what ANEMOS does against what the spec says ANEMOS does (the guide's
 ANEMOS column and the ANEMOS sentences next to each rule). A check that
 disagrees is a finding against the spec, not a failure to tune away: it is
-filed as a spec gap and stays a DISAGREE here until the spec changes.
+filed as a spec gap and stays a DISAGREE here until the spec changes. The
+expected values follow the spec as #117 settled it (#147).
 
   python3 -I src/top/dv/anemos/probes/run_probes.py               every probe
   python3 -I src/top/dv/anemos/probes/run_probes.py D5 D22        some probes
@@ -220,19 +221,19 @@ def p_layout(ctx: Ctx):
 # =====================================================================================
 # FP16
 # =====================================================================================
-RELU_TABLE = {   # theory of operation, "ReLU compared", the ANEMOS column
-    0x3C00: 0x3C00, 0xBC00: 0x0000, 0x0000: 0x0000, 0x8000: 0x8000, 0x8001: 0x0000,
+RELU_TABLE = {   # theory of operation, "ReLU compared", the "ANEMOS's bank write" column
+    0x3C00: 0x3C00, 0xBC00: 0x0000, 0x0000: 0x0000, 0x8000: 0x0000, 0x8001: 0x0000,
     0x7C00: 0x7C00, 0xFC00: 0x0000, 0x7E00: 0x7E00, 0x7C01: 0x7C01, 0xFE00: 0xFE00,
     0xFC01: 0xFC01,
 }
-RELU_MORE = {    # five more inputs, by the same column's rule: "value < 0" -> 0
+RELU_MORE = {    # five more inputs, by the "value < 0" column's rule ("value < 0" -> 0), none of them -0
     0xFFFF: 0xFFFF, 0x8400: 0x0000, 0x7BFF: 0x7BFF, 0xFBFF: 0x0000, 0x83FF: 0x0000,
 }
 
 
 @probe("D2", "ReLU of -0 and of NaNs with the sign bit set", "[TOP-FP-8]")
 def p_relu(ctx: Ctx):
-    src = "theory of operation, ReLU compared (ANEMOS column)"
+    src = "theory of operation, ReLU compared (\"ANEMOS's bank write\" column) and [TOP-FP-8]"
     table = {**RELU_TABLE, **RELU_MORE}
     ins = list(table)
     exp = [table[x] for x in ins]
@@ -277,17 +278,19 @@ def p_relu_dst(ctx: Ctx):
               lanes_hex(splat(g1[0])), lanes_hex(bus(r, c[8])), "guide, Same in both")
 
 
-NAN_CASES = [  # theory of operation, "NaN results compared": (op, a, b, ANEMOS column)
-    ("add", 0x7C00, 0xFC00, 0x7FFF), ("mul", 0x0000, 0x7C00, 0x7FFF),
-    ("add", 0xFE00, 0x3C00, 0xFE00), ("mul", 0x7C01, 0x3C00, 0x7E01),
+NAN_CASES = [  # theory of operation, "NaN results compared": (op, a, b, "ANEMOS's model" column;
+               # None = no result, the run doesn't finish)
+    ("add", 0x7C00, 0xFC00, 0x7FFF), ("mul", 0x0000, 0x7C00, None),
+    ("add", 0xFE00, 0x3C00, 0xFE00), ("mul", 0x7C01, 0x3C00, None),
     ("add", 0x7E01, 0xFE02, 0x7E01), ("add", 0xFE02, 0x7E01, 0xFE02),
     ("add", 0x3C00, 0xFE02, 0xFE02),
 ]
 
 
-@probe("D4", "NaN bit patterns: 0x7E00 against ANEMOS's half library", "[TOP-FP-6]")
+@probe("D4", "NaN bit patterns; a NaN into MUL, MAD, or an SRF_A operand of ADD", "[TOP-FP-6]")
 def p_nan(ctx: Ctx):
-    src = "theory of operation, NaN results compared (ANEMOS column)"
+    src = "theory of operation, NaN results compared (the \"ANEMOS's model\" column)"
+    src_s = "theory of operation, NaN results compared (the survey: ANEMOS's model and NaNs)"
     NOT_DONE = f"no result: pim-cores doesn't finish (stopped after {HANG_S} s)"
 
     def one(name, op, a, b, srf=None):
@@ -317,35 +320,56 @@ def p_nan(ctx: Ctx):
               lanes_hex([fp16_op("add", x, y) for x, y in zip(a[5:], b[5:])]), lanes_hex(got[5:]), "[TOP-FP-3]")
     for k, (op, x, y, an) in enumerate(muls):
         got = one(f"D4_mul{k}", "MUL", splat(x), splat(y))
-        ctx.check(f"MUL 0x{x:04X}, 0x{y:04X}", f"0x{an:04X}",
+        ctx.check(f"MUL 0x{x:04X}, 0x{y:04X}", NOT_DONE if an is None else f"0x{an:04X}",
                   got if got == NOT_DONE else f"0x{got[0]:04X}", src)
     # Which NaN cases pim-cores finishes, beyond the table's: one run each.
+    # Which NaN cases pim-cores finishes, one run each, against the survey
+    # table (expected: the stored lanes, or NOT_DONE). The half value of a
+    # quiet NaN 0x7E00 with 1.0 is 0x7E00 (the first NaN operand, quietened).
     one_, nan = splat(h(1.0)), splat(0x7E00)
     survey = []
-    for name, op, A, B, srf in (
-            ("ADD, NaN GRF operand", "ADD", nan, one_, None),
-            ("ADD, NaN SRF_A operand", "ADD", one_, one_, ("SRF_A", 0x7E00)),
-            ("MUL, NaN GRF operand", "MUL", nan, one_, None),
-            ("MUL, NaN SRF_M operand", "MUL", one_, one_, ("SRF_M", 0x7E00)),
-            ("MUL, Inf x 1 (no NaN)", "MUL", splat(0x7C00), one_, None)):
-        got = one(f"D4_s{len(survey)}", op, A, B, srf)
-        survey.append(f"{name}: {got if got == NOT_DONE else lanes_hex(got)}")
-    for name, prog, pre, load, odd in (
-            ("MAD, NaN product (bank)", "MAD GRF_A[2], EVEN_BANK, SRF_M[0], SRF_A[0]", (h(1.0), h(1.0)), nan, False),
-            ("MAD, NaN addend (SRF_A)", "MAD GRF_A[2], EVEN_BANK, SRF_M[0], SRF_A[0]", (h(1.0), 0x7E00), one_, False),
-            ("MAC, NaN product (bank)", "MAC GRF_B[2], EVEN_BANK, SRF_M[0]", (h(1.0), h(1.0)), nan, True)):
+
+    def surv(name, exp, got):
+        seen = got if got == NOT_DONE else lanes_hex(got)
+        if exp == "unstated":     # the spec says nothing: measured for #118, not checked
+            survey.append(f"{name}: {seen}")
+            return
+        ctx.check(f"survey: {name}", NOT_DONE if exp is None else lanes_hex(exp), seen, src_s)
+
+    for name, op, A, B, srf, exp in (
+            ("ADD, NaN GRF operand: finishes, the half value", "ADD", nan, one_, None, nan),
+            ("ADD, NaN SRF_A operand: doesn't finish", "ADD", one_, one_, ("SRF_A", 0x7E00), None),
+            ("MUL, NaN GRF operand: doesn't finish", "MUL", nan, one_, None, None),
+            ("MUL, NaN SRF_M operand: doesn't finish", "MUL", one_, one_, ("SRF_M", 0x7E00), None),
+            ("MUL, Inf x 1 (no NaN): finishes, 0x7C00", "MUL", splat(0x7C00), one_, None, splat(0x7C00))):
+        surv(name, exp, one(f"D4_s{len(survey)}", op, A, B, srf))
+    for name, prog, pre, load, odd, exp in (
+            ("MAD, NaN product (bank operand): doesn't finish", "MAD GRF_A[2], EVEN_BANK, SRF_M[0], SRF_A[0]",
+             (h(1.0), h(1.0)), nan, False, None),
+            ("MAD, NaN SRF_A addend: doesn't finish", "MAD GRF_A[2], EVEN_BANK, SRF_M[0], SRF_A[0]",
+             (h(1.0), 0x7E00), one_, False, None),
+            ("MAC, NaN product (bank operand): finishes, 0x7E00", "MAC GRF_B[2], EVEN_BANK, SRF_M[0]",
+             (h(1.0), h(1.0)), nan, True, nan),
+            ("ADD, NaN bank operand: finishes, the half value", "ADD GRF_A[2], EVEN_BANK, GRF_A[1]",
+             (h(1.0), h(1.0)), nan, False, nan),
+            # the guide's row "A NaN into MUL, MAD, or an SRF_A operand of ADD": no result
+            ("MUL, NaN bank operand: doesn't finish (guide, differences table)", "MUL GRF_A[2], EVEN_BANK, SRF_M[0]",
+             (h(1.0), h(1.0)), nan, False, None),
+            ("MAC, NaN accumulator (GRF_B[2] = 0x7E00), bank operand 1.0", "MAC GRF_B[2], EVEN_BANK, SRF_M[0]",
+             (h(1.0), h(1.0)), one_, True, "unstated")):
         s = Stream()
         s.srf("SRF_M", 0, pre[0])
         s.srf("SRF_A", 0, pre[1])
-        s.grf("GRF_B", 2, one_)
+        s.grf("GRF_B", 2, nan if exp == "unstated" else one_)
+        s.grf("GRF_A", 1, one_)
         s.kernel([prog, "MOV ODD_BANK, GRF_B[2]" if odd else "MOV EVEN_BANK, GRF_A[2]", "EXIT"])
         c = seq(s, [{"load": load}, {"store": "odd" if odd else "even"}])
         try:
-            got = lanes_hex(bus(run(f"D4_s{len(survey)}", s, timeout=HANG_S), c[1], "odd" if odd else "even"))
+            got = bus(run(f"D4_s{len(survey)}", s, timeout=HANG_S), c[1], "odd" if odd else "even")
         except Hang:
             got = NOT_DONE
-        survey.append(f"{name}: {got}")
-    ctx.note("which NaN cases pim-cores finishes (one run each, the NaN in every lane):")
+        surv(name, exp, got)
+    ctx.note("NaN cases the spec doesn't state, measured for #118 (one run each, the NaN in every lane):")
     for line in survey:
         ctx.note("    " + line)
 
@@ -520,7 +544,8 @@ def p_illegal(ctx: Ctx):
 
 @probe("D13", "MAD's addend other than SRF_A: legal in ANEMOS", "[TOP-ISA-23]")
 def p_mad_src2(ctx: Ctx):
-    src = "guide, MAD (ANEMOS accepts GRF_A, GRF_B, EVEN_BANK, ODD_BANK in SRC2, indexed by SRC1#)"
+    src = ("guide, [TOP-ISA-23] (ANEMOS: GRF_A and GRF_B are used as the addend, indexed by SRC1#; a bank "
+           "code adds +0)")
     bank = ramp(0.5, 0.5)
     addend = ramp(1.0, 1.0)
     s = Stream()
@@ -539,8 +564,8 @@ def p_mad_src2(ctx: Ctx):
               lanes_hex([fp16_op("add", p, a) for p, a in zip(prod, addend)]), lanes_hex(bus(r, c[1])), src)
     ctx.check("MAD GRF_A[1], EVEN_BANK, SRF_M[2], GRF_A[2]: bank x 2 + GRF_A[2]",
               lanes_hex([fp16_op("add", p, a) for p, a in zip(prod, addend)]), lanes_hex(bus(r, c[3])), src)
-    ctx.check("MAD GRF_A[3], EVEN_BANK, SRF_M[2], EVEN_BANK: bank x 2 + bank",
-              lanes_hex([fp16_op("add", p, a) for p, a in zip(prod, bank)]), lanes_hex(bus(r, c[5])), src)
+    ctx.check("MAD GRF_A[3], EVEN_BANK, SRF_M[2], EVEN_BANK: bank x 2 + 0, the rounded product alone",
+              lanes_hex(prod), lanes_hex(bus(r, c[5])), src)
 
 
 @probe("D14", "MAC's SRC2 as assembled: GRF_A (0) against GRF_B (1)", "[TOP-ISA-1], [TOP-ISA-10]")
@@ -565,10 +590,11 @@ def p_mac_src2(ctx: Ctx):
              f"EVEN_BANK, SRF_M[0] with SRC2 = GRF_B 0x{w1:08X}")
 
 
-@probe("D15", "MAD with a bank src0 and src1 = GRF_B: ANEMOS reads GRF_B at a stale index",
+@probe("D15", "MAD with a bank src0 and src1 = GRF_B: ANEMOS multiplies by the wrong GRF_B entry",
        "[TOP-ISA-19]")
 def p_mad_bug(ctx: Ctx):
-    src = "guide, MAD worked cases (reads GRF_B at a stale index, an ANEMOS bug)"
+    src = ("guide, MAD (GRF_B[0], or the entry the next command's instruction reads through GRF_B's "
+           "port 2; the table of probe D15)")
     mad = "MAD GRF_B[1], EVEN_BANK, GRF_B[3], SRF_A[3]"
     results = {}
     for case, before, after in (("a", None, None), ("b", None, "ADD GRF_A[7], GRF_A[0], GRF_B[5]"),
@@ -590,9 +616,11 @@ def p_mad_bug(ctx: Ctx):
         results[case] = int(f(got[0])) - 1 if got and len(set(got)) == 1 else got
         ctx.note(f"({case}) " + "; ".join(prog[:-2]) + f" (one command per cycle): GRF_B[1] <- "
                  f"{lanes_hex(got)} = 1 x GRF_B[{results[case]}] + 0")
-    ctx.check("(a) alone: the MAD multiplies by another entry than GRF_B[3]", True, results["a"] != 3, src)
-    ctx.check("(c) a stale index: after an instruction that read GRF_B[6] through port 2 on the "
-              "command before, the MAD reads that left-over index", 6, results["c"], src)
+    ctx.check("(a) the MAD alone: it multiplies by GRF_B[0]", 0, results["a"], src)
+    ctx.check("(b) the MAD, then an instruction reading GRF_B[5] through port 2: it multiplies by GRF_B[5]",
+              5, results["b"], src)
+    ctx.check("(c) an instruction reading GRF_B[6] through port 2, then the MAD: GRF_B[0], not the "
+              "earlier index", 0, results["c"], src)
     ctx.note(f"entry read: (a) GRF_B[{results['a']}], (b) with the next instruction reading GRF_B[5] "
              f"through port 2: GRF_B[{results['b']}], (c) GRF_B[{results['c']}]")
 
@@ -613,9 +641,11 @@ def p_fill(ctx: Ctx):
     ctx.note("words: " + ", ".join(f"0x{w:08X}" for w in words[:2]))
 
 
-@probe("D17", "Configuration write while running: applied (and ORed with an S5 write)", "[TOP-IF-8]")
+@probe("D17", "Configuration write while running: applied in ANEMOS", "[TOP-IF-8]")
 def p_cfg_running(ctx: Ctx):
     src = "guide, Differences table and [TOP-IF-8] (ANEMOS applies a host write while a kernel runs)"
+    src_never = ("[TOP-IF-8]: a host GRF write lands 3 cycles after its command, a PIM command inside its "
+                 "4 bus cycles cancels it, so a host write and an instruction's write never meet")
     X, Y = h(3.0), h(-4.0)
     s = Stream()
     s.srf("SRF_M", 0, X)
@@ -665,6 +695,8 @@ def p_cfg_running(ctx: Ctx):
     ctx.check("(b) SRF_M[1] written by the host inside a NOP 8: applied", lanes_hex(splat(Y)),
               lanes_hex(bus(r, c[5])), src)
     grf_cut = [w for w in r.writes("grfa", k, k + 4)]
+    ctx.check("(c) a host GRF write with a PIM command inside its 4 bus cycles: cancelled, GRF_A[2] keeps "
+              "its value", lanes_hex(splat(h(1.0))), lanes_hex(bus(r, c_chk2)), src_never)
     ctx.note(f"(c) host write of GRF_A[2] (16 x 0x4880) from cycle {k}, its 4 DQ cycles cut by a PIM command "
              f"in cycle {c_cut} (pch_driver asserts that this doesn't happen; the assert is compiled out): "
              f"GRF_A writes in cycles {k}-{k + 4}: {grf_cut}; GRF_A[2] read back: {lanes_hex(bus(r, c_chk2))} "
@@ -673,11 +705,10 @@ def p_cfg_running(ctx: Ctx):
     ctx.note(f"(d) bank MAC into GRF_B[0] at cycle {c_mac}, host write of GRF_B[1] from cycle {c_host}: "
              f"GRF_B writes (cycle, index, source) {[(c, i, MUX_NAME.get(m, m)) for c, i, m in mac_w]}")
     lat = [c - c_host for c, _, m in mac_w if m == 0]
-    ctx.unreachable("(d) a host write and an instruction's write to the same file in one cycle, ORed",
-                    "can happen", f"can't: the host's GRF write lands {lat[0]} cycles after its own command, "
-                    f"with no command allowed in between (c), and the latest instruction write lands 3 cycles "
-                    f"after its command (D23); host SRF and CRF writes, and MOV's SRF writes, land in their "
-                    f"own command's cycle", src)
+    mac_lat = [c - c_mac for c, _, m in mac_w if m != 0]
+    ctx.check("(d) the host GRF write lands 3 cycles after its command; the latest instruction write, a bank "
+              "MAC's, 3 after its own, one command earlier: separate cycles, two writes, none ORed",
+              ([3], [3], 2), (lat, mac_lat, len({c for c, _, _ in mac_w})), src_never)
 
 
 @probe("D18", "err_illegal and busy: no ANEMOS counterpart", "[TOP-ISA-2], [TOP-IF-7]", tool="probe_tb")
@@ -784,10 +815,11 @@ def p_write_through(ctx: Ctx):
               (lanes_hex(old), lanes_hex(new)), (lanes_hex(bus(r, c[1])), lanes_hex(bus(r, c[2]))), src)
 
 
-@probe("D22", "GRF_B read ports: ANEMOS ORs the accumulator index into port 1's", "[TOP-ARCH-10]")
+@probe("D22", "GRF_B read ports: ANEMOS ORs the MAC accumulator's index into port 1's", "[TOP-ARCH-10]")
 def p_grfb_port(ctx: Ctx):
-    src = ("theory of operation, [TOP-ARCH-10] (c): a MAC and the instruction issued one cycle after it "
-           "that reads GRF_B through port 1 both read the OR of the two indices")
+    src = ("guide, GRF_B read ports: the MAC and the instruction that reads GRF_B through port 1 1 command "
+           "after a MAC with register sources, or 2 commands after a MAC with a bank operand, both read the "
+           "entry at the ORed index")
     table = []
     for kind, mac in (("RF", "MAC GRF_B[1], GRF_A[0], SRF_M[0]"), ("bank", "MAC GRF_B[1], EVEN_BANK, SRF_M[0]")):
         for d in (1, 2, 3):
@@ -811,7 +843,7 @@ def p_grfb_port(ctx: Ctx):
             rd_idx = int(f(rd[0])) - 1                  # GRF_B[k] holds k + 1
             acc_idx = int(f(acc[0]) - 16.0) - 1         # GRF_B[1] <- GRF_B[acc] + 1 x 16
             table.append((kind, d, rd_idx, acc_idx))
-            exp = (3, 3) if d == 1 else (2, 1)
+            exp = (3, 3) if d == {"RF": 1, "bank": 2}[kind] else (2, 1)
             ctx.check(f"{kind} MAC, reader {d} command(s) later: (index the reader reads, index the MAC "
                       f"accumulates from)", exp, (rd_idx, acc_idx), src)
     ctx.note("MAC GRF_B[1] (accumulator index 1), then MOV ODD_BANK, GRF_B[2] (port 1, index 2) d "
@@ -819,10 +851,16 @@ def p_grfb_port(ctx: Ctx):
              f"index): {table}")
 
 
-@probe("D23", "When MOV and bank stores write: in ANEMOS's decode cycle, ahead of older pipelined writes",
+# Write latency L, cycles after the command: theory of operation, "ANEMOS's
+# timing, compared" (MOV from a register 0; bank load 1; ADD, MUL 1, with a
+# bank operand 2; MAD, MAC 2, with a bank operand 3).
+D23_LAT = {"load": 1, "ADD": 1, "ADD bank": 2, "MUL": 1, "MUL bank": 2, "MAD": 2, "MAD bank": 3}
+
+
+@probe("D23", "When writes land: at the instruction's own latency, 0 to 3 cycles after its command",
        "[TOP-PIPE-1]")
 def p_pipe(ctx: Ctx):
-    src = "theory of operation, [TOP-PIPE-1] option (b)"
+    src = "theory of operation, ANEMOS's timing, compared (the table and its write rule)"
     # Values: every outcome is a different number. Case H: GRF_A[1] = 0.5,
     # SRF_M[1] = the MOV's value. SRF_M[3] and SRF_A[3] are there to show an
     # ORed SRF read (index 2 | 1 = 3, see D26).
@@ -864,12 +902,12 @@ def p_pipe(ctx: Ctx):
     mov_lat = [[x[0] for x in c[3][2] if x[2] == "SRF"][0] - c[3][3] for _, _, c in res.values()]
 
     def outcome(name, P, got, w, dm):
+        if dm == lat[name] and len(w) == 1:   # first: a merged write can take the load's column, P
+            return f"0x{got:04X}: both writes in one cycle, one write with the select ORed to '{w[0][2]}'"
         if got == M:
             return "in order (the MOV's value)"
         if got == P:
             return "out of order (the older write lands last)"
-        if dm == lat[name] and len(w) == 1:
-            return f"0x{got:04X}: both writes in one cycle, one write with the select ORed to '{w[0][2]}'"
         return f"0x{got:04X}: neither value (an operand read ORed with the MOV's SRF read, D26)"
 
     for name, (text, P, cells) in res.items():
@@ -879,17 +917,25 @@ def p_pipe(ctx: Ctx):
                      f"{outcome(name, P, got, w, dm)}; GRF_A writes (cycles after the producer's command, "
                      f"index, source): {w}")
     # What the spec says.
-    ctx.check("a MOV from a register writes in its own command's cycle", [0] * len(res), mov_lat, src)
-    ctx.check("bank loads and arithmetic write later, through the write pipeline (each latency > 0)",
-              [True] * len(res), [lat[n] > 0 for n in res], src)
+    ctx.check("a MOV from a register writes in its own command's cycle (L = 0)", [0] * len(res), mov_lat, src)
+    ctx.check("each producer's write latency L, as the table: " + ", ".join(f"{n} {L}" for n, L in D23_LAT.items()),
+              [D23_LAT[n] for n in res], [lat[n] for n in res], src)
+    ctx.check("at d = L both writes fall in one cycle and become one write (one GRF_A write in the MOV's "
+              "4 cycles)", {n: 1 for n in res},
+              {n: len(c[D23_LAT[n] - 1][2]) for n, (_, _, c) in res.items()}, src)
     _, _, h_cells = res["ADD"]
     ctx.check("case H: ADD GRF_A[0], GRF_A[1], GRF_A[1], then MOV GRF_A[0], SRF_M[1] on the next command: "
-              "GRF_A[0] ends with the ADD's result, 1.0", "0x3C00", f"0x{h_cells[0][1]:04X}",
+              "one write from the undriven even bank bus, 0x0000", "0x0000", f"0x{h_cells[0][1]:04X}",
               "theory of operation, Worked cases: all writes in S5, case H")
-    late = sorted({d for _, P, c in res.values() for d, got, _, _ in c if got != M})
-    ctx.check("the distances (commands) at which the MOV doesn't end in order: within the VER-2 window "
-              "less its margin, 1 to 2", [1, 2], late,
-              "system testplan, VER-2 differences table, [TOP-PIPE-1] row (1 to 3, with one command of margin)")
+    _, P, hp_cells = res["ADD bank"]
+    ctx.check("case H': ADD GRF_A[0], EVEN_BANK, GRF_A[1] (L = 2), then the MOV on the next command: the "
+              "ADD's write lands last, 1.25", f"0x{P:04X}", f"0x{hp_cells[0][1]:04X}",
+              "theory of operation, Worked cases: all writes in S5, case H'")
+    late = {n: [d for d, got, _, _ in c if got != M] for n, (_, _, c) in res.items()}
+    ctx.check("the distances (commands) at which the MOV doesn't end in order: 1 to L for each producer "
+              "(out of order below L, merged at L), so up to 3 with no margin",
+              {n: list(range(1, D23_LAT[n] + 1)) for n in res}, late,
+              "system testplan, VER-2 differences table, [TOP-PIPE-1] row (up to 3 commands, no margin)")
 
 
 @probe("D24", "Bank read after a bank store to its column", "[TOP-HAZ-6]")
@@ -931,11 +977,12 @@ def p_first_reset(ctx: Ctx):
               src)
 
 
-@probe("D26", "New: a pipelined operand read shares its port with the next command's read, ORing the indices",
-       "[TOP-ARCH-10] (not in the tables)")
+@probe("D26", "Other shared read ports: a late operand read and the next command's read both get the ORed "
+       "index", "[TOP-ARCH-10]")
 def p_shared_ports(ctx: Ctx):
-    src = ("the tables list one shared port, GRF_B's accumulator ([TOP-ARCH-10], D22); every other read "
-           "is of the instruction's own entry")
+    src = ("guide, Other shared read ports; theory of operation, ANEMOS's timing, compared (a late read "
+           "shares its port with a younger instruction's read; on the SRF port the select is ORed too, "
+           "SRF_A wins)")
     cases = [
         ("SRF, MUL with a bank operand: SRF_M read one cycle after its command",
          ["MUL GRF_A[0], EVEN_BANK, SRF_M[2]", "MOV GRF_A[5], SRF_M[1]"], True),
@@ -963,22 +1010,25 @@ def p_shared_ports(ctx: Ctx):
         g0, g5 = f(bus(r, c0)[0]), f(bus(r, c5)[0])
         sm = lambda i: 2.0 ** (i + 1)                     # noqa: E731
         sa = lambda i: -(2.0 ** (i + 1))                  # noqa: E731
-        if k == 0:     # GRF_A[0] = 1 x SRF_M[2]; GRF_A[5] = SRF_M[1]
-            own, how = (1.0 * sm(2), sm(1)), "(1 x SRF_M[2], SRF_M[1])"
-        elif k == 1:   # GRF_A[0] = GRF_A[1] x SRF_M[2] + SRF_A[2]; GRF_A[5] = SRF_M[1]
-            own, how = (2.0 * sm(2) + sa(2), sm(1)), "(GRF_A[1] x SRF_M[2] + SRF_A[2], SRF_M[1])"
-        else:          # GRF_A[0] = GRF_A[1] + 1; GRF_A[5] = GRF_A[2]
-            own, how = (2.0 + 1.0, 3.0), "(GRF_A[1] + bank, GRF_A[2])"
+        # Both reads get the entry at index 2 | 1 = 3.
+        if k == 0:     # the MUL's SRF_M[2] and the MOV's SRF_M[1]: both SRF_M[3]
+            exp, how = (1.0 * sm(3), sm(3)), "(1 x SRF_M[3], SRF_M[3])"
+        elif k == 1:   # the MAD's addend SRF_A[2] and the MOV's SRF_M[1]: both SRF_A[3] (select ORed)
+            exp, how = (2.0 * sm(2) + sa(3), sa(3)), "(GRF_A[1] x SRF_M[2] + SRF_A[3], SRF_A[3])"
+        else:          # the ADD's GRF_A[1] and the MOV's GRF_A[2], both port 1: both GRF_A[3]
+            exp, how = (4.0 + 1.0, 4.0), "(GRF_A[3] + bank, GRF_A[3])"
         seen = (g0, g5)
-        ctx.check(f"{what}; the next command reads index 1 (or 2): each reads its own entry {how}",
-                  own, seen, src)
+        ctx.check(f"{what}; the next command reads index 1 (or 2): both read the entry at index 3 {how}",
+                  exp, seen, src)
         ctx.note(f"({k}) {'; '.join(prog)}, one command per cycle: GRF_A[0] = {g0}, GRF_A[5] = {g5} "
                  f"(GRF_A[i] = i + 1, SRF_M[i] = 2^(i+1), SRF_A[i] = -2^(i+1); index 2 | 1 = 3)")
 
 
-@probe("D27", "New: a -0 lane comes out of ANEMOS as +0", "[TOP-FP-9], [TOP-FP-5] (not in the tables)")
+@probe("D27", "-0: ANEMOS's model writes every -0 lane to the bank as +0", "[TOP-FP-5], [TOP-FP-9]")
 def p_neg_zero(ctx: Ctx):
-    src = "theory of operation, [TOP-FP-9] (ANEMOS also copies the bits) and [TOP-FP-5] (sign of a product)"
+    src = ("theory of operation, [TOP-FP-5] (ANEMOS and -0: +0 for every -0 lane, from the host, the bank "
+           "or arithmetic)")
+    pz = [0x0000, 0x3C00] * 8
     nz = [0x8000, 0x3C00] * 8
     s = Stream()
     s.grf("GRF_A", 1, nz)
@@ -992,9 +1042,10 @@ def p_neg_zero(ctx: Ctx):
               "MOV EVEN_BANK, GRF_A[5]", "EXIT"])
     c = seq(s, [{"store": "even"}, {"load": nz}, {"store": "even"}, {}, {}, {"store": "even"}])
     r = run("D27", s)
-    ctx.check("a host-written GRF entry with -0 lanes, stored to the bank", lanes_hex(nz), lanes_hex(bus(r, c[0])), src)
-    ctx.check("a bank column with -0 lanes, loaded and stored back", lanes_hex(nz), lanes_hex(bus(r, c[2])), src)
-    ctx.check("MUL 0 x -1 (-0 by [TOP-FP-5]), stored", lanes_hex(splat(0x8000)), lanes_hex(bus(r, c[5])), src)
+    ctx.check("a host-written GRF entry with -0 lanes, stored to the bank: +0", lanes_hex(pz),
+              lanes_hex(bus(r, c[0])), src)
+    ctx.check("a bank column with -0 lanes, loaded and stored back: +0", lanes_hex(pz), lanes_hex(bus(r, c[2])), src)
+    ctx.check("MUL 0 x -1 (-0 in IEEE 754), stored: +0", lanes_hex(splat(0x0000)), lanes_hex(bus(r, c[5])), src)
 
 
 @probe("S1", "Same in both: the PC wraps from 31 to 0", "[TOP-ISA-8]")

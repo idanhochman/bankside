@@ -152,6 +152,10 @@ Rules of the translation:
 - ANEMOS is run with one command per cycle, so that its NOP, which counts
   cycles from its fetch and drops the commands in between, lasts the same
   number of commands as bankside's ([TOP-ISA-12]).
+- ANEMOS's host stream leaves at least 4 cycles after a host GRF write
+  before the next command: a PIM command inside the write's 4 bus cycles
+  cancels the write (probe D17), and `pch_driver`'s assert against it is
+  compiled out.
 
 A kernel that can't be translated is reported by name with the reason and
 skipped, never silently dropped. Exclusions are counted and reported with the
@@ -159,16 +163,20 @@ results.
 
 **Intended differences.** Every row of the
 [differences table](../doc/programmers_guide.md#differences-from-anemos) of
-the programmer's guide, plus the FP16 ones of the
-[theory of operation](../doc/theory_of_operation.md#fp16-arithmetic). The
-spec records each next to its rule.
+the programmer's guide, the FP16 ones included (each explained in the
+[theory of operation](../doc/theory_of_operation.md#fp16-arithmetic)). The
+spec records each next to its rule. Every row was run on ANEMOS by the
+probes of [anemos_probes.md](doc/anemos_probes.md); the probe that measured
+a row is named in it where the handling depends on the measurement.
 
 | Difference | Rule | How VER-2 handles it |
 |---|---|---|
 | Field layout | [programmer's guide](../doc/programmers_guide.md#anemoss-layout) | translated (table above) |
-| ReLU of −0 and of NaNs with the sign bit set | [TOP-FP-8] | masked: lanes whose ReLU input is 0x8000 or 0xFC01 to 0xFFFF |
+| ReLU of −0 and of NaNs with the sign bit set | [TOP-FP-8] | masked: lanes whose ReLU input is 0xFC01 to 0xFFFF (1023 patterns). −0 isn't masked: ANEMOS's model writes it to the bank as +0, as bankside's ReLU makes it, so on bank writes the two ReLUs differ only on the negative NaNs (the [ReLU compared](../doc/theory_of_operation.md#relu-compared) table, its "ANEMOS's bank write" column; probe D2) |
+| −0: kept in bankside; ANEMOS's model writes every −0 lane to the bank as +0 (probes D2, D27) | [TOP-FP-5], [TOP-FP-9] | compared: on bank writes 0x0000 and 0x8000 are equal. No lane mask: a zero's sign never changes a non-zero result through ADD, MUL, MAD, MAC, ReLU or moves, checked over all 65536 operands by [fp_relu_nan.py](../doc/examples/fp_relu_nan.py) (section 5) |
 | `MOV(RELU)` into an SRF or a bank: ANEMOS ignores R | [TOP-ISA-30] | masked: lanes whose input has the sign bit set (for GRF → SRF, lane 0) |
 | NaN bit patterns: 0x7E00 against ANEMOS's `half` library | [TOP-FP-6] | compared as a class (any NaN matches any NaN) |
+| A NaN into MUL, MAD, or an SRF_A operand of ADD: ANEMOS's model doesn't finish the run (probe D4) | [TOP-FP-6] ([NaN results compared](../doc/theory_of_operation.md#nan-results-compared)) | excluded: there is no ANEMOS result to compare. Each ANEMOS run has a time limit; a run that hits it counts as this exclusion only when the reference model shows a NaN reaching a MUL, a MAD or an SRF_A operand of an ADD, and any other timeout is a failure (D4's survey also found MUL with a NaN bank operand not finishing, and ADD with a NaN bank operand and MAC with a NaN accumulator finishing; no other NaN case was measured) |
 | Commands per JUMP fetch: 0 against 1 | [TOP-ISA-4] | translated: ANEMOS's JUMP-fetch commands are dropped from bankside's stream; the comparison is of bank writes, not commands |
 | `NOP n`: ANEMOS counts *n* cycles and drops commands meanwhile | [TOP-ISA-12] | ANEMOS run with one command per cycle; `NOP 0` (1 slot against 256) excluded |
 | JUMP with IMM1 = 0 | [TOP-ISA-13] | excluded |
@@ -177,17 +185,18 @@ spec records each next to its rule.
 | Nested loops: one loop state in both | [TOP-ISA-28] | no difference; excluded anyway (breaks [TOP-ISA-6]) and checked by VER-1 and VER-10 |
 | EXIT and the loop state | [TOP-ISA-5] | runs that reach EXIT with `loop_active` = 1 excluded |
 | Illegal words: no check in ANEMOS | [TOP-ISA-2], [TOP-ISA-24] | excluded (not translated) |
-| MAD's addend other than SRF_A: legal in ANEMOS, illegal in bankside | [TOP-ISA-23] | excluded (not translated) |
+| MAD's addend other than SRF_A: legal in ANEMOS (GRF_A and GRF_B are used as the addend, indexed by SRC1#; a bank SRC2 adds +0, probe D13), illegal in bankside | [TOP-ISA-23] | excluded (not translated) |
 | MAC's SRC2 as assembled: GRF_A (0) against GRF_B (1) | [TOP-ISA-1], [TOP-ISA-10] | translated to 1; no behaviour differs |
-| MAD with a bank src0 and src1 = GRF_B: ANEMOS's decoder reads GRF_B at a stale index (an ANEMOS bug) | [TOP-ISA-19] ([MAD](../doc/programmers_guide.md#mad)) | excluded |
+| MAD with a bank src0 and src1 = GRF_B: ANEMOS multiplies by GRF_B[0], or by the entry the next command's instruction reads through GRF_B's port 2 (an ANEMOS bug, probe D15) | [TOP-ISA-19] ([MAD](../doc/programmers_guide.md#mad)) | excluded |
 | FILL: not implemented in ANEMOS | [TOP-ISA-16] | FILL kernels not run |
-| Configuration write while running: applied (and ORed with an S5 write) in ANEMOS, ignored in bankside | [TOP-IF-8] | not exercised: VER-2 host streams write only while idle ([TOP-IF-6]) |
+| Configuration write while running: applied in ANEMOS (probe D17), ignored in bankside | [TOP-IF-8] | not exercised: VER-2 host streams write only while idle ([TOP-IF-6]) |
 | `err_illegal` and `busy`: no ANEMOS counterpart | [TOP-ISA-2], [TOP-IF-7] | not compared; checked by VER-1 and VER-13 |
 | Index values 8 to 31 | [programmer's guide](../doc/programmers_guide.md#anemoss-layout) | excluded (not translated) |
 | Register files on reset: ANEMOS clears them, bankside keeps them | [TOP-ARCH-5], [TOP-ARCH-9] | not compared: a kernel that reads an entry it never wrote breaks [TOP-ARCH-5]; the model reports it ([reference model](#reference-model)) and the kernel is excluded |
 | Write-through: ANEMOS's reads return the stored value | [TOP-HAZ-1] | translated: bankside's gap slots are inserted ([TOP-HAZ-3]); the comparison doesn't depend on cycles |
-| GRF_B read ports: ANEMOS ORs the accumulator index into port 1's | [TOP-ARCH-10] | excluded: kernels in which an instruction issued 1 or 2 ANEMOS commands after a MAC reads a GRF_B source at an index other than that MAC's DST# |
-| When MOV and bank stores write: in ANEMOS's decode cycle, ahead of older pipelined writes | [TOP-PIPE-1] | excluded: kernels in which a MOV from a register is issued 1 to 3 ANEMOS commands after a bank load or an arithmetic instruction that writes the same register entry, so that ANEMOS could apply the two writes out of order (case H of the [theory of operation](../doc/theory_of_operation.md#worked-cases-all-writes-in-s5)) |
+| GRF_B read ports: ANEMOS ORs the MAC accumulator's index into port 1's | [TOP-ARCH-10] | excluded: kernels in which an instruction issued 1 or 2 ANEMOS commands after a MAC reads a GRF_B source at an index other than that MAC's DST#. The distance depends on the MAC: the reader is 1 command after a MAC with register sources, 2 after a MAC with a bank operand (probe D22); the window covers both, with no margin |
+| Other shared read ports: an operand read after its command's cycle shares its port with the next instruction's read, and both read the entry at the ORed index (#138) | [TOP-ARCH-10] | excluded: kernels in which an instruction reads a register file at another index than an earlier instruction's late read of the same file, at one of these distances: 1 command after an ADD, MUL, MAD or MAC with a bank operand, or after a MAD with register sources; 2 commands after a MAD with a bank operand (its SRF_A addend). SRF_M and SRF_A count as one file, since ANEMOS has one SRF read port. The port is not looked at: the spec's port model (SRC0 on port 1, SRC1 on port 2) is an assumption that fits every probe, so the rule that ignores it is the safe one (probe D26; read cycles in [ANEMOS's timing, compared](../doc/theory_of_operation.md#anemoss-timing-compared)) |
+| When writes land: ANEMOS writes at *c* + *L*, *L* from 0 to 3 by the kind of instruction ([table](../doc/theory_of_operation.md#anemoss-timing-compared)) | [TOP-PIPE-1] | excluded: kernels in which two instructions write the same register file in the same ANEMOS cycle, whatever the entries (ANEMOS merges them into one write with the index and the source select ORed: case H gives 0x0000, case I writes the wrong entry, [worked cases](../doc/theory_of_operation.md#worked-cases-all-writes-in-s5)), and kernels in which a younger instruction's write to an entry lands before an older one's (case H′). The window is up to 3 commands, with no margin. Only a MOV after a producer was measured (probe D23); two arithmetic writes meeting (for example a MAD, then an ADD to the same file one command later) are predicted by the same rule but weren't probed |
 | Bank read after a bank store to its column: bankside needs 4 slots, ANEMOS's own distance is unknown | [TOP-HAZ-6] | translated with the 4-slot gap; ANEMOS kernels that read a column fewer than 4 commands after storing to it are excluded |
 
 The masks are per lane and follow the value. The model marks a lane as
@@ -200,9 +209,14 @@ and the count of masked lanes is reported.
 
 The control differences change the control flow, not a value, so they can't be
 masked per lane; the kernels or runs that hit them are excluded from VER-2 and
-checked by VER-1 and VER-7 only. The command windows of the GRF_B-port and
-[TOP-PIPE-1] rows come from ANEMOS's code as the spec reads it (read, not
-run), each with one command of margin. The window of the bank row is
+checked by VER-1 and VER-7 only. The command windows of the GRF_B-port,
+other-shared-port and [TOP-PIPE-1] rows were measured on ANEMOS by probes
+D22, D26 and D23, and follow from the read and write cycles of
+[ANEMOS's timing, compared](../doc/theory_of_operation.md#anemoss-timing-compared);
+they have no margin, so the runner computes them from that table
+([anemos_timing.py](../doc/examples/anemos_timing.py) is a small model of
+it that gives every measured probe value), for the one ANEMOS configuration
+the probes ran (its default `defs.h`). The window of the bank row is
 bankside's own distance, since ANEMOS's is unknown.
 
 ## FP16 units
