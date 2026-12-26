@@ -23,6 +23,9 @@ Waivable checks:
     ISA-14   a JUMP whose IMM0 isn't 1 to its PC ([TOP-ISA-14], [TOP-ISA-26])
     ISA-6    a JUMP inside another loop's body
     ISA-7    a JUMP at a JUMP's target, or right after a JUMP
+             (ISA-6 and ISA-7 as the guide's "JUMP rules: the text and the
+             run" defines them, #145: only a JUMP that keeps ISA-14 and has
+             IMM1 >= 1 has a target and a body)
     HAZ-3    a source read fewer than 3 slots after its producer
 Not waivable: syntax, name, index, imm, relu, mad-index, length. Use `.word`
 or encode() to build what the syntax can't say.
@@ -288,17 +291,24 @@ def check_rules(words, lines=None, trace=None):
             return p + 1
         return 0 if n == CRF_ENTRIES else None
 
-    # [TOP-ISA-7] and [TOP-ISA-6], from the text.
+    # [TOP-ISA-7] and [TOP-ISA-6], the program-text rules of the guide's
+    # "JUMP rules: the text and the run" (#145):
+    #  - only a JUMP that keeps [TOP-ISA-14] counts; an illegal JUMP has no
+    #    body, no target and no "after" (it is reported under [TOP-ISA-14] only);
+    #  - only one that also has IMM1 >= 1 has a target and a body;
+    #  - a JUMP word (legal or not) at a target or right after counts for [TOP-ISA-7];
+    #  - only a JUMP that keeps [TOP-ISA-14] counts as lying in a body.
     for p, d in enumerate(dec):
-        if not _jump_ok(d, p):
+        if d.name != "JUMP" or not _jump_ok(d, p):
             continue
         t = p - d.fields["imm0"]
-        if dec[t].name == "JUMP":
+        has_loop = d.fields["imm1"] >= 1        # IMM1 = 0: no target, no body ([TOP-ISA-13])
+        if has_loop and dec[t].name == "JUMP":
             add("ISA-7", p, f"the JUMP's target, PC {t}, is a JUMP", key="target")
         q = next_pc(p)
         if q is not None and dec[q].name == "JUMP":
             add("ISA-7", q, f"a JUMP right after the JUMP at PC {p}", key="after")
-        if d.fields["imm1"] >= 1:                # IMM1 = 0 starts no loop ([TOP-ISA-13])
+        if has_loop:
             for q in range(t, p):
                 if _jump_ok(dec[q], q):
                     add("ISA-6", q, f"a JUMP inside the body of the loop at PC {p} (PC {t} to {p - 1})",

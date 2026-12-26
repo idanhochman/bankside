@@ -93,6 +93,45 @@ def jump_cases():
     return out
 
 
+def jump_rules_case():
+    """The worked program of the guide's 'JUMP rules: the text and the run'
+    (where the options of #145 differ), PC prefixes stripped."""
+    text = section(GUIDE, "### JUMP rules: the text and the run")
+    m = re.search(r"\*\*Worked case: where the options differ\.\*\*.*?```\n(.*?)```", text, flags=re.S)
+    if not m:
+        raise ValueError("guide, JUMP rules: no 'Worked case: where the options differ' listing")
+    return strip_pcs(m.group(1))
+
+
+def jump_rules_model():
+    """The program-text rules of src/top/doc/examples/jump_rules.py (the
+    architect's model of #145), taken out of the script without running it:
+    {'WORDS': [...], 'text': text(prog) -> (isa6 pairs, isa7 pairs), ...}.
+    Only the definitions named below are executed; the script's own checks
+    at module level are not."""
+    import ast
+    path = DOC / "examples" / "jump_rules.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+    want_defs = {"is_jump", "keeps14", "text"}
+    want_vars = {"MOV", "EXIT", "WORDS"}
+    keep = []
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            keep.append(node)
+        elif isinstance(node, ast.FunctionDef) and node.name in want_defs:
+            keep.append(node)
+        elif isinstance(node, ast.Assign):
+            names = {n.id for t in node.targets for n in ast.walk(t) if isinstance(n, ast.Name)}
+            if names and names <= want_vars:
+                keep.append(node)
+    ns = {}
+    exec(compile(ast.Module(body=keep, type_ignores=[]), str(path), "exec"), ns)
+    missing = (want_defs | want_vars) - set(ns)
+    if missing:
+        raise ValueError(f"{path}: no {sorted(missing)}")
+    return ns
+
+
 def isa2_case():
     """The worked program of [TOP-ISA-2] (PC 1 illegal)."""
     text = section(GUIDE, "## Illegal instructions")
