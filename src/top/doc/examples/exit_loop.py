@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""When can EXIT find loop_active = 1? ([TOP-ISA-5], [TOP-ISA-31], #155)
+"""When can EXIT find loop_active = 1? ([TOP-ISA-5], #155)
 
 [TOP-ISA-5] makes EXIT clear the loop state; ANEMOS's EXIT resets only the
 PC. #155 argued that no program can reach EXIT with loop_active = 1, so the
@@ -9,7 +9,7 @@ fetch ([TOP-ISA-3], [TOP-ISA-4], [TOP-ISA-8], [TOP-ISA-12], [TOP-ISA-13],
 
   1. With the CRF unchanged since the run last started at PC 0 (reset or
      EXIT), no EXIT slot finds loop_active = 1, counting the loop state a
-     JUMP resolved in the same slot leaves ([TOP-ISA-31]). Every run is
+     JUMP resolved in the same slot leaves ([TOP-ISA-5]). Every run is
      followed until its state repeats, so each verdict covers the run for
      ever, not just a number of slots. At every slot it also checks the
      invariant the guide's proof uses: while loop_active = 1, the word at M

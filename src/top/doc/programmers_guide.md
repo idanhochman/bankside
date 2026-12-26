@@ -482,8 +482,9 @@ pipeline complete. The next triggering command starts again at CRF[0].
 EXIT resets only the PC). The clear also applies when a JUMP resolved in
 the same slot leads to the EXIT ([pcu_ctrl, CTRL-9](../../pcu_ctrl/doc/README.md#what-a-slot-does)).
 
-- **[TOP-ISA-31]** EXIT finds `loop_active` = 1 (counting the loop state
-  left by a JUMP resolved in its own slot) only if, since the last reset or
+- **When the clear matters** (part of [TOP-ISA-5]). EXIT finds
+  `loop_active` = 1 (counting the loop state left by a JUMP resolved in its
+  own slot) only if, since the last reset or
   EXIT, a configuration write to the CRF took effect while the PC was not 0.
   For the host, that is a CRF write between two triggers of one kernel,
   after a slot that wasn't EXIT. Without such a write, the clear of
@@ -608,7 +609,7 @@ How it was chosen (#155):
 |---|---|---|
 | (1) Keep [TOP-ISA-5] and note that its clear can't be observed | – | Rejected: the clear is observable, through a CRF write in mid-kernel |
 | (2) Drop the clear: EXIT sets only PC ← 0, as in ANEMOS | the unit stays busy after EXIT and refuses configuration until reset; the second kernel never loads | Rejected. ANEMOS breaks ties where the papers are silent, as they are here, so this was weighed first. But ANEMOS has no `busy`, and under bankside's [TOP-IF-7] and [TOP-IF-8] its EXIT would leave a unit that has finished its kernel locked until reset. ANEMOS itself gives the wrong loop count for the next kernel. It would also change `pcu_ctrl`'s CTRL-9, its merged RTL and the reference model |
-| (3) Keep [TOP-ISA-5] as it is (chosen) | the first kernel ends clean; the second loads and runs as written | Chosen, **[bankside]**: the clear makes EXIT end a kernel whatever the host did between its triggers, and `pcu_ctrl`'s merged RTL already does it (CTRL-9). [TOP-ISA-31] records when it matters |
+| (3) Keep [TOP-ISA-5] as it is (chosen) | the first kernel ends clean; the second loads and runs as written | Chosen, **[bankside]**: the clear makes EXIT end a kernel whatever the host did between its triggers, and `pcu_ctrl`'s merged RTL already does it (CTRL-9). [TOP-ISA-5] now also says when it matters |
 
 ### MOV
 
@@ -1037,7 +1038,7 @@ read and write cycles, in the theory of operation's
 | JUMP with IMM0 = 0 or > PC | [TOP-ISA-26] | illegal: one-slot NOP, `err_illegal` | IMM0 = 0: jumps to itself, IMM1 + 1 commands; IMM0 > PC: PC wraps modulo 256 into `NOP 0` words, then PC 0 |
 | JUMP at a JUMP's target or after a JUMP | [TOP-ISA-27] | one `NOP 1` slot, then the JUMP | no extra slot (every JUMP takes one) |
 | Nested loops | [TOP-ISA-28] | one loop state | the same |
-| EXIT | [TOP-ISA-5], [TOP-ISA-31] | clears the loop state | PC ← 0 only. Seen only after a CRF write in mid-kernel ([TOP-ISA-31]); then the next kernel's first JUMP runs under the stale loop state (cases G and H of [EXIT](#exit)) |
+| EXIT | [TOP-ISA-5] | clears the loop state | PC ← 0 only. Seen only after a CRF write in mid-kernel ([TOP-ISA-5]); then the next kernel's first JUMP runs under the stale loop state (cases G and H of [EXIT](#exit)) |
 | Illegal words | [TOP-ISA-2], [TOP-ISA-24] | one-slot NOP, `err_illegal` | no check, no flag; a reserved opcode is a no-op, an illegal operand combination may partly execute |
 | MAD's SRC2 other than SRF_A | [TOP-ISA-23] | illegal | GRF_A, GRF_B: used as the addend, indexed by SRC1#; a bank code: adds +0, so the MAD gives the product alone (probe D13) |
 | MAC's SRC2 as assembled | [TOP-ISA-1] | GRF_B (1); the hardware ignores it | GRF_A (0); its decoder ignores it too, so the words differ only in bits 18–16 |
