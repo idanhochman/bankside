@@ -1,6 +1,7 @@
 # bankside CI. Owner: DV (#95).
 #
-# On every PR: lint of every module with RTL, every module's `sanity` suite at
+# On every PR: the unit tests of the DV code (plain pytest, #113), lint of
+# every module with RTL, every module's `sanity` suite at
 # one fixed seed, and the system testplan check. All simulation goes through
 # the pinned wrapper src/common/util/opendv, so CI uses the same opendv image
 # (Verilator, cocotb) as every local run.
@@ -39,6 +40,16 @@ jobs:
 
       - name: System testplan check
         run: python src/top/dv/check_testplan.py
+
+      # Unit tests of src/top/dv/env/ (#113): plain pytest, not opendv (#108),
+      # on the setup-python above, not a .venv. The whole requirements-dev.txt
+      # is installed so the pins live in one file; the model's tests (#114)
+      # need its NumPy too. No pip cache: caching is decided later.
+      - name: Install requirements-dev.txt
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Unit tests (seed 1)
+        run: python -m pytest src/top/dv/unit --seed 1
 
       # The image the wrapper pins, pulled on its own so its time is not
       # counted in lint's. The version is read from the wrapper, so it stays
