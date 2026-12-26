@@ -292,6 +292,14 @@ class Report:
   [TOP-IF-6] make a `rule-break` report in the cycle of the violating slot
   or write, counted as the rule counts (slots for the hazards), and the
   model then applies the rule's defined outcome and goes on predicting.
+  The hazards count slots only between resets
+  ([counting slots across a reset](../doc/theory_of_operation.md#counting-slots-across-a-reset),
+  #125): the model clears its slot history for [TOP-HAZ-3] and [TOP-HAZ-6]
+  at the edge that ends a cycle with `rst_n` = 0, so a slot issued before
+  that cycle is never the producer of one issued after it. Two slots with
+  no reset cycle between them count as usual, even if a later reset removes
+  them, and the break is reported in the cycle of the violating slot: a
+  verdict never waits on a later cycle.
   Illegal instructions ([TOP-ISA-2], [TOP-ISA-24], [TOP-ISA-26]) are not
   reports: they are legal behaviour with an outcome.
 - **What VER-1 compares** (M4): `bank_wr`, `rf_write` of source S5,
@@ -436,6 +444,7 @@ distinct values per lane so that a wrong lane or a missing broadcast shows.
 | `test_hazard_sweep` | *k* = 1 to 4 for an S2 source and the MAC accumulator, for each producer: "old value" or "ok" as the spec's sweep table says | [TOP-HAZ-1], [TOP-HAZ-2], [TOP-HAZ-3], [TOP-HAZ-4] |
 | `test_haz5_broken` | cases B (2.0) and C (4.0), *k* = 1 and 2 without bubbles; every S2 read of random rule-breaking programs returns the newest write whose S5 cycle is its cycle or earlier; one `TOP-HAZ-3` report per violating slot | [TOP-HAZ-5], [TOP-HAZ-3] |
 | `test_bank_hazards` | case E (*k* = 4, write first on the same edge), the bank sweep *k* = 1 to 6, cases F (0.5) and G (0.25), each bank, a load and an ALU bank source as the reader | [TOP-HAZ-6], [TOP-HAZ-7], [TOP-IF-3] |
+| `test_hazard_reset_count` | the counting rule across a reset, cycle by cycle from the theory of operation's tables: cases J (ADD reads 0.5, GRF_B[0] = 1.0), K (reads 2.0, GRF_B[0] = 4.0), L (GRF_A[0] = 0.5) and L′ (GRF_A[0] = 0.75) make no report; a register pair and a bank pair at *k* = 1 issued before a reset that then removes them make one report each, in the consumer's slot cycle; a pair at *k* = 1 issued after a reset makes one; a sweep of a register pair and a bank pair at *k* = 1 to 4 with one reset cycle before the producer, between the two slots, or 1 to 4 cycles after the consumer: a report exactly when the reset is not between them and *k* is below the limit, every value read as [TOP-HAZ-5] and [TOP-HAZ-7] give it, and, when there is no report, as in-order execution of the slots not removed | [TOP-HAZ-3], [TOP-HAZ-6], [TOP-HAZ-5], [TOP-HAZ-7], [TOP-IF-4] |
 | `test_three_grfb_ports` | a MAC, then 2 slots later `ADD GRF_A[0], GRF_B[1], GRF_B[2]` (and the MUL) with and without an S5 write to one of them: three different entries read in one cycle | [TOP-ARCH-10] |
 | `test_rule_reports` | each of [TOP-HAZ-3], [TOP-HAZ-6], [TOP-ISA-6], [TOP-ISA-7], [TOP-IF-6] broken once makes exactly one report, at the violating slot or write; random legal runs make none | [TOP-HAZ-3], [TOP-HAZ-6], [TOP-ISA-6], [TOP-ISA-7], [TOP-IF-6] |
 | `test_busy_cases` | cases P, Q and S of interfaces.md, the `busy` and configuration-write columns read from the text; R (`loop_active` through bubbles) and T (stopped inside a loop, then reset) written in the test from [TOP-IF-7] | [TOP-IF-7], [TOP-IF-8], [TOP-PIPE-4], [TOP-ISA-12] |
@@ -565,11 +574,11 @@ spec: `test_oracle_independent`, `test_tr_never_silent`,
 | [TOP-PIPE-4] | every slot one entry | `test_every_slot_entry`, `test_busy_cases`, `test_reset_in_flight` | |
 | [TOP-HAZ-1] | write-through | `test_hazard_cases`, `test_hazard_sweep`, `test_dbg_reads` | |
 | [TOP-HAZ-2] | accumulator bypass | `test_hazard_cases` (case D), `test_hazard_sweep` | |
-| [TOP-HAZ-3] | 2 slots between producer and consumer | `test_rule_haz3_distance`, `test_rule_haz3_paths`, `test_rule_waivers`, `test_hazard_sweep`, `test_rule_reports`, `test_tr_nop_insertion` | across a reset: #125 |
+| [TOP-HAZ-3] | 2 slots between producer and consumer | `test_rule_haz3_distance`, `test_rule_haz3_paths`, `test_rule_waivers`, `test_hazard_sweep`, `test_rule_reports`, `test_tr_nop_insertion`, `test_hazard_reset_count` | counted only between resets (#125) |
 | [TOP-HAZ-4] | MAC accumulator exempt | `test_rule_haz4_exempt`, `test_hazard_cases`, `test_mac` | |
-| [TOP-HAZ-5] | outcome of a broken [TOP-HAZ-3] | `test_haz5_broken` | |
-| [TOP-HAZ-6] | 3 slots between a store and a read of its column | `test_bank_hazards`, `test_rule_reports`, `test_tr_nop_insertion`, `test_tr_exclusions` | not in the assembler: it depends on addresses; across a reset: #125 |
-| [TOP-HAZ-7] | outcome of a broken [TOP-HAZ-6] | `test_bank_hazards` (cases F, G) | |
+| [TOP-HAZ-5] | outcome of a broken [TOP-HAZ-3] | `test_haz5_broken`, `test_hazard_reset_count` | |
+| [TOP-HAZ-6] | 3 slots between a store and a read of its column | `test_bank_hazards`, `test_rule_reports`, `test_tr_nop_insertion`, `test_tr_exclusions`, `test_hazard_reset_count` | not in the assembler: it depends on addresses; counted only between resets (#125) |
+| [TOP-HAZ-7] | outcome of a broken [TOP-HAZ-6] | `test_bank_hazards` (cases F, G), `test_hazard_reset_count` | |
 | [TOP-FP-1] | binary16 | `test_fp_classes` | |
 | [TOP-FP-2] | correctly rounded, RNE | `test_add`, `test_mul`, `test_fp_classes` | |
 | [TOP-FP-3] | MAC and MAD unfused | `test_mad`, `test_mac`, `test_unfused_witness`, `test_guide_kernels` | |
@@ -612,7 +621,7 @@ spec: `test_oracle_independent`, `test_tr_never_silent`,
 | [TOP-IF-1] | one slot per trigger outside reset | `test_trigger_in_reset`, `test_every_slot_entry` | |
 | [TOP-IF-2] | bank read timing; none in a reset cycle | `test_bank_ports`, `test_trigger_in_reset`, `test_bank_model` | |
 | [TOP-IF-3] | bank write timing; write first on the same edge | `test_bank_hazards`, `test_bank_ports`, `test_reset_in_flight`, `test_bank_model` | |
-| [TOP-IF-4] | reset wins at its edge | `test_reset_in_flight`, `test_trigger_in_reset`, `test_err_illegal_timing` | |
+| [TOP-IF-4] | reset wins at its edge | `test_reset_in_flight`, `test_trigger_in_reset`, `test_err_illegal_timing`, `test_hazard_reset_count` | |
 | [TOP-IF-5] | configuration write timing | `test_cfg_writes` | |
 | [TOP-IF-6] | host writes only while idle | `test_rule_reports`, `test_cfg_ignored` | |
 | [TOP-IF-7] | `busy` | `test_busy_cases`, `test_busy_falling_edge` | |
@@ -658,7 +667,8 @@ Each is **[bankside]**, DV's own; the PR lists the options weighed.
    asking for it is a mistake). The guide's own syntax is accepted unchanged.
 9. **The assembler's [TOP-HAZ-3] check covers one run** (PC 0 to EXIT,
    loops and the PC wrap included), not a back-to-back rerun through EXIT,
-   which the model reports.
+   which the model reports. It never spans a reset, and needs no more: a
+   reset ends the count (#125) and restarts the program at PC 0, a new run.
 10. **Rule waivers by name**, so a VER-10 stimulus breaks exactly the rule
     it means to.
 11. **A kernel carries one address per executed slot**; both command
@@ -674,9 +684,5 @@ Each is **[bankside]**, DV's own; the PR lists the options weighed.
   tests of M4 import it inside opendv's image. Not checked; #113 checks it
   with a throwaway cocotb import and, if it's missing, reports it (opendv
   is the user's).
-- **#125**: whether [TOP-HAZ-3] and [TOP-HAZ-6] count slots across a reset.
-  Until it is settled the model reports by the literal rule (slots counted
-  across a reset), and the random generator keeps the gaps across resets,
-  which is legal under either answer.
 - **ANEMOS facts read, not run**: the RD/WR convention of its commands and
   whether `imc_core` can be driven alone. #112 and #116 run them.
