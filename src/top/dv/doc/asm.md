@@ -1,6 +1,6 @@
 # The assembler and its unit tests
 
-Owner: DV. Task #113. Plan: [unit_testplan.md](../unit_testplan.md#the-isa-tables-and-the-assembler).
+Owner: DV. Tasks #113, #150. Plan: [unit_testplan.md](../unit_testplan.md#the-isa-tables-and-the-assembler).
 
 This page shows that the assembler (`src/top/dv/env/asm.py`) and the ISA
 tables (`src/top/dv/env/isa.py`) do what the programmer's guide and the yaml
@@ -9,7 +9,7 @@ pytest tests of Python code with no RTL under test, so the page has no
 waveforms. Its proof is the worked examples (section 1), the test results
 (section 2) and the faults the tests catch (section 3).
 
-Everything on this page was produced at commit `38608d8` by these commands,
+Everything on this page was produced at commit `36c0763` by these commands,
 run from the repo root:
 
 ```
@@ -58,13 +58,20 @@ How the rules are checked:
   IMM1 times and then falls through, so it covers both edges. The check stops
   at EXIT and never spans a reset (plan, decision 9). The #125 answer
   therefore doesn't change it.
-- **[TOP-ISA-7]** is checked on the program text, as the rule is written: the
-  target of every in-range JUMP, and the word after it, must not be a JUMP.
-- **[TOP-ISA-6]** is also checked on the text. The body of a JUMP at PC *p*
-  with IMM1 ≥ 1 is PC *p* − IMM0 to *p* − 1, and no in-range JUMP may sit in
-  it. A JUMP with IMM1 = 0 starts no loop ([TOP-ISA-13]), so it has no body.
-  This disagrees with one sentence of the guide, which spec gap #145 asks
-  about (see "Decisions").
+- **[TOP-ISA-6]** and **[TOP-ISA-7]** are checked on the program text, as
+  the guide's program-text rules define them
+  ([JUMP rules: the text and the run](../../doc/programmers_guide.md#jump-rules-the-text-and-the-run),
+  settled in #145, brought in by #150):
+  - Only a JUMP that keeps [TOP-ISA-14] (1 ≤ IMM0 ≤ its PC) counts. An
+    illegal JUMP has no body and no target, and the word after it is not
+    checked: it is reported under [TOP-ISA-14] only.
+  - Only a legal JUMP with IMM1 ≥ 1 has a **target**, PC *p* − IMM0, and a
+    **body**, PCs *p* − IMM0 to *p* − 1. A JUMP with IMM1 = 0 has neither
+    ([TOP-ISA-13]).
+  - [TOP-ISA-7]: a JUMP word (legal or not) at a target, or right after a
+    legal JUMP (whatever its IMM1). The target finding is reported at the
+    JUMP whose target it is; the "after" finding at the JUMP word after.
+  - [TOP-ISA-6]: a legal JUMP inside a body.
 - **[TOP-ISA-14]** is a JUMP's IMM0 outside 1 to its PC, judged at its PC.
 
 ## 1. Worked examples (toy)
@@ -157,15 +164,55 @@ and 4):
 - case 8: rejected: line 3: TOP-ISA-6: a JUMP inside the body of the loop at PC 4 (PC 0 to 3)
 - case 9: rejected: line 3: TOP-ISA-7: a JUMP right after the JUMP at PC 1
 
+### The JUMP text rules: what `test_rule_jump_text_rules` checks
+
+The guide's worked case where the options of #145 differ, with every rule
+waived. The JUMP at PC 3 has IMM1 = 0 and its offset points at the JUMP at
+PC 1. It is resolved with the loop state clear and falls through, so no slot
+holds a JUMP over and the text breaks nothing. The trace is the guide's
+table (its slots 1 to 4). Under #149's reading it was a [TOP-ISA-7] finding
+at PC 3 (fault `isa7_target_imm1` in section 3 shows exactly that).
+
+| Slot | PC | Instruction | Reads | Writes |
+|---|---|---|---|---|
+| 0 | 0 | `MOV GRF_A[0], EVEN_BANK` | - | GRF_A[0] |
+| 1 | 0 | `MOV GRF_A[0], EVEN_BANK` | - | GRF_A[0] |
+| 2 | 2 | `MOV GRF_B[0], ODD_BANK` | - | GRF_B[0] |
+| 3 | 4 | `EXIT` | - | - |
+
+- no finding
+
+| Program (one word per PC; `MOV` is `MOV GRF_A[0], EVEN_BANK`) | Findings | Why |
+|---|---|---|
+| `MOV` / `JUMP -1, 1` / `MOV` / `JUMP -2, 0` / `EXIT` | none | PC 3 has IMM1 = 0: no target, no body |
+| `MOV` / `JUMP -0, 1` / `JUMP -2, 1` / `EXIT` | TOP-ISA-14 at PC 1 | PC 1 is illegal: no word after it counts; and an illegal JUMP in PC 2's body isn't [TOP-ISA-6] |
+| `MOV` / `JUMP -1, 1` / `JUMP -0, 1` / `EXIT` | TOP-ISA-14 at PC 2; TOP-ISA-7 at PC 2 | an illegal JUMP word right after a legal JUMP |
+| `JUMP -0, 1` / `MOV` / `JUMP -2, 1` / `EXIT` | TOP-ISA-14 at PC 0; TOP-ISA-7 at PC 2 | an illegal JUMP word at a legal JUMP's target (reported at PC 2, the JUMP whose target it is) |
+| `MOV` / `JUMP -1, 1` / `JUMP -2, 0` / `EXIT` | TOP-ISA-7 at PC 2 | case 9's shape: PC 2 has IMM1 = 0, so no body holds PC 1 |
+| `MOV` / `JUMP -1, 1` / `JUMP -2, 1` / `EXIT` | TOP-ISA-7 at PC 2; TOP-ISA-6 at PC 1 | the same with IMM1 = 1: PC 2's body (PC 0 to 1) holds PC 1 |
+
+The test checks these and nine more, each first with every rule waived and
+then with only its own rules waived. `test_rule_jump_rules_model` then runs
+the same comparison on all 41370 programs of
+[jump_rules.py](../../doc/examples/jump_rules.py) (1 to 4 words from MOV,
+EXIT and `JUMP -a, b` with *a* = 0 to 3 and *b* = 0 to 2, then EXIT). It
+takes the model's `text()` out of the script without running the script's
+own checks, and maps its pairs to findings: an [TOP-ISA-6] pair (*p*, *q*) is
+a finding at *q*; an [TOP-ISA-7] target pair (*p*, *p* − IMM0) one at *p*, an
+"after" pair (*p*, *p* + 1) one at *p* + 1; a JUMP that breaks [TOP-ISA-14]
+one at its PC. The assembler's findings equal the model's on every program.
+The model was written by the architect from the same rules, so this is a
+second implementation, not a copy of the assembler.
+
 ## 2. Results: PASS
 
-`.venv/bin/python -m pytest src/top/dv/unit --seed 1`: **56 passed** in
-about 3.2 s, locally (Python 3.12.3, pytest 9.2.0, PyYAML 6.0.3). Also
-passed with `--seed 7`, `99`, `2024` and `31337`, and with three random
-seeds. Only `test_legality_exhaustive`, `test_control_ignored_fields` and
+`.venv/bin/python -m pytest src/top/dv/unit --seed 1`: **58 passed** in
+about 8.2 s, locally (Python 3.12.3, pytest 9.2.0, PyYAML 6.0.3), of which
+about 5 s is `test_rule_jump_rules_model`. Also passed with `--seed 7`,
+`99`, `2024` and `31337`, and with a random seed. Only `test_legality_exhaustive`, `test_control_ignored_fields` and
 `test_asm_roundtrip` draw from the seed. The CI run is linked from the PR.
 
-The test count is 56 because `test_rule_haz3_distance` runs once for each
+The test count is 58 because `test_rule_haz3_distance` runs once for each
 *k* from 1 to 4, and `test_asm_errors` runs once for each of its 33 bad lines.
 
 | Test | What it checks | IDs | Result |
@@ -189,6 +236,8 @@ The test count is 56 because `test_rule_haz3_distance` runs once for each
 | `test_rule_haz4_exempt` | a MAC after any producer of its accumulator is accepted; as src0 or src1 it is rejected | [TOP-HAZ-4] | pass |
 | `test_rule_haz3_paths` | back edge, fall-through, IMM1 = 0, `NOP 0`, the wrap, a short program that runs off its end | [TOP-HAZ-3], [TOP-ISA-4], [TOP-ISA-12], [TOP-ISA-13] | pass |
 | `test_rule_jumps` | nested, after a JUMP, at a JUMP's target, IMM0 = 0, IMM0 > PC, PC 0 | [TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-14] | pass |
+| `test_rule_jump_text_rules` | the #145 text rules: IMM1 = 0 has no target or body; nothing after or inside an illegal JUMP counts; an illegal JUMP word after or at the target of a legal JUMP is [TOP-ISA-7] and [TOP-ISA-14]; case 9's shape [TOP-ISA-7] only; the guide's worked case accepted | [TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-13], [TOP-ISA-14] | pass |
+| `test_rule_jump_rules_model` | findings equal jump_rules.py's text-rule model on all 41370 programs | [TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-14] | pass |
 | `test_rule_guide_programs` | GEMV, ReLU (*n* = 1, 2, 5, 2048) accepted; cases 6 to 9 rejected and then accepted with the rule waived; theory cases A and B; the [TOP-ISA-2] worked program | [TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-14] | pass |
 | `test_rule_waivers` | each waiver lets exactly its own rule through, and the finding is still reported | [TOP-HAZ-3], [TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-14] | pass |
 
@@ -201,13 +250,13 @@ kind of check broken on purpose. The last two break the expectation (what
 the tests read from the spec), not the code. Every fault is caught; the
 script exits 1 if one isn't.
 
-no fault: 56 passed
+no fault: 58 passed
 
 | Fault | What it breaks | Tests that fail |
 |---|---|---|
 | `relu_bit` | R at bit 15 (ANEMOS's layout), not the yaml's 12 | `test_asm_guide_words`, `test_asm_raw_and_fields`, `test_asm_zero_fill`, `test_isa_formats` |
 | `srf_twice` | one_read_per_srf not applied: ADD may read SRF_A twice | `test_asm_errors`, `test_legal_counts`, `test_legality_exhaustive` |
-| `jump_range` | [TOP-ISA-14] off by one: IMM0 = PC taken as illegal | `test_asm_guide_syntax`, `test_asm_guide_words`, `test_asm_roundtrip`, `test_jump_legality_by_pc`, `test_legality_exhaustive`, `test_rule_guide_programs`, `test_rule_haz3_paths`, `test_rule_jumps`, `test_rule_waivers` |
+| `jump_range` | [TOP-ISA-14] off by one: IMM0 = PC taken as illegal | `test_asm_guide_syntax`, `test_asm_guide_words`, `test_asm_roundtrip`, `test_jump_legality_by_pc`, `test_legality_exhaustive`, `test_rule_guide_programs`, `test_rule_haz3_paths`, `test_rule_jump_rules_model`, `test_rule_jump_text_rules`, `test_rule_jumps`, `test_rule_waivers` |
 | `mac_src2` | MAC's SRC2 written as 0 (ANEMOS's assembler), not GRF_B | `test_asm_guide_words`, `test_asm_mac_src2`, `test_asm_raw_and_fields`, `test_asm_zero_fill` |
 | `bank_index` | a bank operand's index field written as 7, not 0 ([TOP-ISA-9]) | `test_asm_guide_syntax`, `test_asm_guide_words`, `test_asm_mac_src2`, `test_asm_raw_and_fields`, `test_asm_roundtrip`, `test_asm_zero_fill` |
 | `mad_index` | MAD's index rule not checked ([TOP-ISA-20]) | `test_asm_errors`, `test_asm_mad_index` |
@@ -216,13 +265,16 @@ no fault: 56 passed
 | `nop0_zero` | NOP 0 counted as no slot ([TOP-ISA-12]) | `test_rule_haz3_paths` |
 | `no_back_edge` | the loop's back edge not followed | `test_rule_haz3_paths` |
 | `no_wrap` | the PC wrap from 31 to 0 not followed | `test_rule_haz3_paths` |
-| `isa7_after` | [TOP-ISA-7]: a JUMP right after a JUMP not checked | `test_rule_guide_programs`, `test_rule_jumps`, `test_rule_waivers` |
+| `isa7_after` | [TOP-ISA-7]: a JUMP right after a JUMP not checked | `test_rule_guide_programs`, `test_rule_jump_rules_model`, `test_rule_jump_text_rules`, `test_rule_jumps`, `test_rule_waivers` |
+| `isa7_target_imm1` | [TOP-ISA-7]: a JUMP with IMM1 = 0 given a target (#149's reading, not #145's) | `test_rule_jump_rules_model`, `test_rule_jump_text_rules` |
+| `isa6_body_imm1` | [TOP-ISA-6]: a JUMP with IMM1 = 0 given a body | `test_rule_guide_programs`, `test_rule_jump_rules_model`, `test_rule_jump_text_rules`, `test_rule_jumps`, `test_rule_waivers` |
+| `illegal_jump_counts` | an illegal JUMP given a target, a body and an 'after' ([TOP-ISA-14] only, #145) | `test_asm_errors`, `test_rule_guide_programs`, `test_rule_jump_rules_model`, `test_rule_jump_text_rules`, `test_rule_jumps`, `test_rule_waivers` |
 | `waiver_leak` | any waiver waives every check | `test_rule_waivers` |
 | `disasm_relu` | the disassembler drops (RELU) | `test_asm_guide_syntax`, `test_asm_guide_words`, `test_asm_roundtrip` |
 | `expect_word` | broken expectation: bit 12 of every guide table word flipped | `test_asm_guide_words` |
 | `expect_count` | broken expectation: MAC's count read as the paper's 14 | `test_legal_counts` |
 
-One failure as pytest prints it, with the rerun line the conftest adds
+Two failures as pytest prints them, with the rerun line the conftest adds
 (`.venv/bin/python src/top/dv/doc/asm_faults.py nop0_zero`):
 
 ```
@@ -234,6 +286,24 @@ E   AssertionError: assert [('HAZ-3', 3)] == []
 .venv/bin/python -m pytest src/top/dv/unit/test_asm_rules.py::test_rule_haz3_paths --seed 1
 ```
 
+The new fault `isa7_target_imm1` puts back #149's reading, a target for a
+JUMP with IMM1 = 0 (`.venv/bin/python src/top/dv/doc/asm_faults.py isa7_target_imm1`):
+
+```
+__________________________ test_rule_jump_text_rules ___________________________
+src/top/dv/unit/test_asm_rules.py:198: in test_rule_jump_text_rules
+    assert found(src) == want, src
+E   AssertionError: MOV GRF_A[0], EVEN_BANK
+E     JUMP -1, 1
+E     MOV GRF_A[0], EVEN_BANK
+E     JUMP -2, 0
+E     EXIT
+E     
+E   assert [('ISA-7', 3)] == []
+------------------------------------ rerun -------------------------------------
+.venv/bin/python -m pytest src/top/dv/unit/test_asm_rules.py::test_rule_jump_text_rules --seed 1
+```
+
 ## Decisions
 
 All are **[bankside]**, DV's own.
@@ -243,15 +313,20 @@ All are **[bankside]**, DV's own.
   can see in the program text. The two JUMP rules are written about
   positions in the text ("a JUMP's target", "inside another loop's body"),
   so they are checked there. [TOP-HAZ-3] counts slots, so it needs the run.
-- **A JUMP with IMM1 = 0 has no loop body for [TOP-ISA-6]**, from
-  [TOP-ISA-13] and the assertion's description in the guide's programming
-  rules. So case 9 breaks [TOP-ISA-7] only. The guide's sentence "If a JUMP
-  follows a JUMP, the first is inside the second's body" would make it break
-  [TOP-ISA-6] too. Filed as spec gap #145. If the answer goes the other way,
-  only `check_rules` and the expected rules of case 9 and one
-  `test_rule_jumps` case change.
-- **[TOP-ISA-7]'s target clause is applied as written**, also to a JUMP with
-  IMM1 = 0 whose target is never reached. #145 asks about this too.
+- **Which JUMPs have a body and a target is the guide's, not DV's.** #113
+  read [TOP-ISA-6] without a body for a JUMP with IMM1 = 0, and
+  [TOP-ISA-7] with a target for every in-range JUMP, and filed spec gap
+  #145. The guide now defines both ("JUMP rules: the text and the run"),
+  and #150 made the assembler follow it: the target clause changed, the
+  body and the illegal-JUMP handling were already as defined.
+- **The [TOP-ISA-7] target finding stays at the JUMP whose target is a
+  JUMP, the "after" finding at the JUMP word after** (as in #113). The guide
+  names pairs, not a PC to report at; each finding's message names both PCs.
+- **`test_rule_jump_rules_model` reads the model out of
+  `jump_rules.py` with `ast`**, executing only `is_jump`, `keeps14`,
+  `text`, `MOV`, `EXIT` and `WORDS`, so the test applies the model on main
+  today without running (or copying) the script. It fails loudly if one of
+  those names is gone.
 - **An out-of-range JUMP is one finding, `ISA-14`**, not also `illegal`, so
   each waiver covers one rule. `allow={"illegal"}` doesn't let it through.
 - **A short program that runs off its end isn't rejected.** The trace stops

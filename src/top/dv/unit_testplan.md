@@ -179,8 +179,13 @@ it against the yaml and the programmer's guide, never against itself.
   report. As built (#113): [TOP-ISA-6] and [TOP-ISA-7] are checked on the
   program text, and [TOP-HAZ-3] along the run. The run follows the control
   flow slot by slot, which covers every path, because the control flow
-  doesn't depend on data. A JUMP with IMM1 = 0 has no loop body for
-  [TOP-ISA-6] (spec gap #145).
+  doesn't depend on data. [TOP-ISA-6] and [TOP-ISA-7] follow the
+  program-text rules of the guide's
+  [JUMP rules: the text and the run](../doc/programmers_guide.md#jump-rules-the-text-and-the-run)
+  (#145, #150): only a JUMP that keeps [TOP-ISA-14] and has IMM1 ≥ 1 has a
+  target and a body; an illegal JUMP has neither and no word "after" it
+  (it is reported under [TOP-ISA-14] only); a JUMP word reached from a legal
+  JUMP counts for [TOP-ISA-7] whether it is legal or not.
 - **For tests that need what the spec forbids** (VER-8, VER-10, VER-12):
   `allow=` waives named checks (`illegal`, `HAZ-3`, `ISA-6`, `ISA-7`,
   `ISA-14`) one by one; a `.word 0x...` line places a raw word; and
@@ -224,6 +229,8 @@ it against the yaml and the programmer's guide, never against itself.
 | `test_rule_haz4_exempt` | a MAC right after any producer of its GRF_B entry is accepted; a MAC that reads that entry as src0 or src1 is not | [TOP-HAZ-4] |
 | `test_rule_haz3_paths` | the slot count along the loop's back edge, the fall-through, a `JUMP` with IMM1 = 0 (no back edge), `NOP 0` as one slot, and the wrap from PC 31 to 0 | [TOP-HAZ-3], [TOP-ISA-4], [TOP-ISA-12], [TOP-ISA-13] |
 | `test_rule_jumps` | a nested JUMP ([TOP-ISA-6]), a JUMP after a JUMP and at a JUMP's target ([TOP-ISA-7]), IMM0 out of range ([TOP-ISA-14]): each rejected with its rule | [TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-14] |
+| `test_rule_jump_text_rules` | the guide's text rules (#145): a JUMP with IMM1 = 0 whose target is a JUMP, or whose offset spans a JUMP, breaks nothing; a JUMP word after an illegal JUMP, and an illegal JUMP in a body, are [TOP-ISA-14] only; an illegal JUMP word after or at the target of a legal JUMP is [TOP-ISA-7] and [TOP-ISA-14]; case 9's shape is [TOP-ISA-7] only, and with IMM1 ≥ 1 also [TOP-ISA-6]; the guide's worked case "where the options differ" is accepted | [TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-13], [TOP-ISA-14] |
+| `test_rule_jump_rules_model` | the findings on all 41370 programs of [jump_rules.py](../doc/examples/jump_rules.py) (1 to 4 words from MOV, EXIT, `JUMP -a, b`, a = 0 to 3, b = 0 to 2, then EXIT) equal its text-rule model's, pair by pair | [TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-14] |
 | `test_rule_guide_programs` | the guide's GEMV and ReLU examples (with *n* filled in) are accepted; its cases 6 to 9 are rejected with the rule each breaks, and accepted with that rule waived | [TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-14] |
 | `test_rule_waivers` | each waiver lets exactly its rule through and still reports it | [TOP-HAZ-3], [TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-14] |
 
@@ -603,15 +610,15 @@ spec: `test_oracle_independent`, `test_tr_never_silent`,
 | [TOP-ISA-3] | loop state | `test_control_jump_table`, `test_guide_kernels` | |
 | [TOP-ISA-4] | JUMP takes no slot | `test_control_jump_table`, `test_every_slot_entry`, `test_rule_haz3_paths`, `test_tr_streams`, `test_runner_jump_commands` | |
 | [TOP-ISA-5] | EXIT | `test_control_exit` | |
-| [TOP-ISA-6] | one loop at a time | `test_rule_jumps`, `test_rule_guide_programs`, `test_control_jump_broken`, `test_rule_reports`, `test_tr_exclusions` | |
-| [TOP-ISA-7] | no JUMP at a JUMP's target or after a JUMP | `test_rule_jumps`, `test_rule_guide_programs`, `test_control_jump_broken`, `test_rule_reports`, `test_tr_jump_recompute` | |
+| [TOP-ISA-6] | one loop at a time | `test_rule_jumps`, `test_rule_jump_text_rules`, `test_rule_jump_rules_model`, `test_rule_guide_programs`, `test_control_jump_broken`, `test_rule_reports`, `test_tr_exclusions` | |
+| [TOP-ISA-7] | no JUMP at a JUMP's target or after a JUMP | `test_rule_jumps`, `test_rule_jump_text_rules`, `test_rule_jump_rules_model`, `test_rule_guide_programs`, `test_control_jump_broken`, `test_rule_reports`, `test_tr_jump_recompute` | |
 | [TOP-ISA-8] | PC wrap | `test_pc_wrap` | |
 | [TOP-ISA-9] | a bank operand's index ignored | `test_asm_zero_fill`, `test_ignored_fields`, `test_tr_bank_index` | |
 | [TOP-ISA-10] | only MAD uses SRC2 | `test_legality_exhaustive`, `test_asm_mac_src2`, `test_ignored_fields`, `test_tr_src2` | |
 | [TOP-ISA-11] | SRF broadcast | `test_srf_broadcast`, `test_mov_pairs`, `test_mask_travels` | |
 | [TOP-ISA-12] | NOP slots, IMM0 = 0 as 1 | `test_control_nop`, `test_rule_haz3_paths`, `test_busy_cases`, `test_tr_streams`, `test_runner_nop_cycles` | |
-| [TOP-ISA-13] | IMM1 = 0 never taken | `test_control_jump_table`, `test_rule_haz3_paths`, `test_tr_exclusions` | |
-| [TOP-ISA-14] | JUMP IMM0 between 1 and its PC | `test_jump_legality_by_pc`, `test_rule_jumps`, `test_control_jump_table`, `test_tr_jump_recompute` | |
+| [TOP-ISA-13] | IMM1 = 0 never taken | `test_control_jump_table`, `test_rule_haz3_paths`, `test_rule_jump_text_rules`, `test_tr_exclusions` | |
+| [TOP-ISA-14] | JUMP IMM0 between 1 and its PC | `test_jump_legality_by_pc`, `test_rule_jumps`, `test_rule_jump_text_rules`, `test_rule_jump_rules_model`, `test_control_jump_table`, `test_tr_jump_recompute` | |
 | [TOP-ISA-15] | MOV | `test_mov_pairs`, `test_asm_errors` | |
 | [TOP-ISA-16] | FILL | `test_fill_pairs`, `test_copy_bits_exhaustive`, `test_asm_zero_fill`, `test_ignored_fields`, `test_tr_exclusions` | |
 | [TOP-ISA-17] | ADD | `test_add`, `test_asm_errors` | |

@@ -159,6 +159,84 @@ def test_rule_jumps():
             assert all(f.rule == "TOP-" + f.check for f in e.value.findings)
 
 
+def test_rule_jump_text_rules():
+    """[TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-14] as the guide's "JUMP rules:
+    the text and the run" defines them (#145): only a JUMP that keeps
+    [TOP-ISA-14] and has IMM1 >= 1 has a target and a body; an illegal JUMP
+    has neither and no word "after" it; a JUMP word reached from a legal
+    JUMP counts for [TOP-ISA-7] whether it is legal or not."""
+    m = "MOV GRF_A[0], EVEN_BANK\n"
+    cases = [
+        # 1. a JUMP with IMM1 = 0 whose target is a JUMP: no target, no break
+        (m + "JUMP -1, 1\n" + m + "JUMP -2, 0\nEXIT\n", []),
+        (m + "JUMP -1, 2\n" + m + m + "JUMP -3, 0\nEXIT\n", []),
+        # ... nor a body: the JUMP at PC 1 isn't inside one
+        (m + "JUMP -1, 1\n" + m + "JUMP -3, 0\nEXIT\n", []),
+        # ... and its target an illegal JUMP: [TOP-ISA-14] only
+        (m + "JUMP -0, 1\n" + m + "JUMP -2, 0\nEXIT\n", [("ISA-14", 1)]),
+        # 2. a JUMP word right after an illegal JUMP: [TOP-ISA-14] only
+        (m + "JUMP -0, 1\nJUMP -2, 1\nEXIT\n", [("ISA-14", 1)]),     # legal one after IMM0 = 0
+        (m + "JUMP -3, 1\nJUMP -2, 1\nEXIT\n", [("ISA-14", 1)]),     # legal one after IMM0 > PC
+        (m + "JUMP -3, 1\nJUMP -0, 0\nEXIT\n", [("ISA-14", 1), ("ISA-14", 2)]),   # illegal after illegal
+        # ... and an illegal JUMP in a legal JUMP's body breaks no [TOP-ISA-6]
+        (m + "JUMP -0, 1\n" + m + "JUMP -3, 1\nEXIT\n", [("ISA-14", 1)]),
+        # 3. an illegal JUMP word right after a legal JUMP: both rules
+        (m + "JUMP -1, 1\nJUMP -0, 1\nEXIT\n", [("ISA-7", 2), ("ISA-14", 2)]),
+        (m + "JUMP -1, 0\nJUMP -5, 1\nEXIT\n", [("ISA-7", 2), ("ISA-14", 2)]),   # after IMM1 = 0 too
+        # ... and at a legal JUMP's target (reported at the JUMP whose target it is)
+        ("JUMP -0, 1\n" + m + "JUMP -2, 1\nEXIT\n", [("ISA-7", 2), ("ISA-14", 0)]),
+        (m + "JUMP -4, 1\n" + m + "JUMP -2, 3\nEXIT\n", [("ISA-7", 3), ("ISA-14", 1)]),
+        # 4. case 9's shape: the JUMP after has IMM1 = 0, so no body: [TOP-ISA-7] only
+        (m + "JUMP -1, 1\nJUMP -2, 0\nEXIT\n", [("ISA-7", 2)]),
+        # ... with IMM1 >= 1 the JUMP after has a body holding the first: both
+        (m + "JUMP -1, 1\nJUMP -2, 1\nEXIT\n", [("ISA-6", 1), ("ISA-7", 2)]),
+        # a JUMP right after a legal JUMP with IMM1 = 0 still counts
+        (m + "JUMP -1, 0\nJUMP -2, 0\nEXIT\n", [("ISA-7", 2)]),
+    ]
+    for src, want in cases:
+        want = sorted(want)
+        assert found(src) == want, src
+        prog = asm.assemble(src, allow={c for c, _ in want})
+        assert sorted((f.check, f.pc) for f in prog.findings) == want, src
+        assert all(f.rule == "TOP-" + f.check for f in prog.findings)
+    # the guide's own worked case (PC 3 `JUMP -2, 0` pointing at the JUMP at PC 1)
+    assert asm.assemble(spec_cases.jump_rules_case()).findings == []
+    assert asm.assemble(spec_cases.jump_cases()[9], allow={"ISA-7"}).checks == {"ISA-7"}
+
+
+def test_rule_jump_rules_model():
+    """[TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-14] against the text-rule model
+    of src/top/doc/examples/jump_rules.py, on all its programs: 1 to 4 words
+    from MOV, EXIT and `JUMP -a, b` (a = 0 to 3, b = 0 to 2), then EXIT. The
+    model's pairs map to the assembler's findings: an [TOP-ISA-6] pair
+    (p, q) is a finding at q; a [TOP-ISA-7] target pair (p, p - IMM0) one at
+    p, an "after" pair (p, p + 1) one at p + 1; a JUMP that doesn't keep
+    [TOP-ISA-14] one at its PC."""
+    import itertools
+    model = spec_cases.jump_rules_model()
+    words, text, keeps14 = model["WORDS"], model["text"], model["keeps14"]
+    mov, exit_ = model["MOV"], model["EXIT"]
+
+    def line(w):
+        return "MOV GRF_A[0], EVEN_BANK" if w == mov else "EXIT" if w == exit_ else f"JUMP -{w[1]}, {w[2]}"
+
+    n = flagged = 0
+    for length in range(1, 5):
+        for body in itertools.product(words, repeat=length):
+            prog = list(body) + [exit_]
+            t6, t7 = text(prog)
+            want = [("ISA-6", q) for p, q in t6]
+            want += [("ISA-7", p if r < p else r) for p, r in t7]
+            want += [("ISA-14", p) for p, w in enumerate(prog) if w[0] == "JUMP" and not keeps14(prog, p)]
+            src = "\n".join(line(w) for w in prog) + "\n"
+            got = [(f.check, f.pc) for f in asm.assemble(src, allow=set(asm.WAIVABLE)).findings]
+            assert sorted(got) == sorted(want), src
+            n += 1
+            flagged += bool(want)
+    assert n == 41370                          # the count the guide states
+    assert 0 < flagged < n
+
+
 GUIDE_CASES = {6: [("ISA-14", 1)], 7: [("ISA-14", 2)], 8: [("ISA-6", 2)], 9: [("ISA-7", 2)]}
 
 
