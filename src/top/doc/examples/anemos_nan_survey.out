@@ -1,0 +1,45 @@
+
+=== D4  NaN bit patterns; a NaN into MUL, MAD, or an SRF_A operand of ADD  ([TOP-FP-6]; pim-cores)
+  [agree] ADD 0x7C00, 0xFC00
+      0x7FFF
+  [agree] ADD 0xFE00, 0x3C00
+      0xFE00
+  [agree] ADD 0x7E01, 0xFE02
+      0x7E01
+  [agree] ADD 0xFE02, 0x7E01
+      0xFE02
+  [agree] ADD 0x3C00, 0xFE02
+      0xFE02
+  [agree] ADD, the lanes without a NaN: the exact sums
+      [4200 4480 4600 4780 4880 4940 4A00 4AC0 4B80 4C20 4C80]
+  [agree] MUL 0x0000, 0x7C00
+      no result: pim-cores doesn't finish (stopped after 10 s)
+  [agree] MUL 0x7C01, 0x3C00
+      no result: pim-cores doesn't finish (stopped after 10 s)
+  [agree] survey: ADD, NaN GRF operand: finishes, the half value
+      16 x 0x7E00
+  [agree] survey: ADD, NaN SRF_A operand: doesn't finish
+      no result: pim-cores doesn't finish (stopped after 10 s)
+  [agree] survey: MUL, NaN GRF operand: doesn't finish
+      no result: pim-cores doesn't finish (stopped after 10 s)
+  [agree] survey: MUL, NaN SRF_M operand: doesn't finish
+      no result: pim-cores doesn't finish (stopped after 10 s)
+  [agree] survey: MUL, Inf x 1 (no NaN): finishes, 0x7C00
+      16 x 0x7C00
+  [agree] survey: MAD, NaN product (bank operand): doesn't finish
+      no result: pim-cores doesn't finish (stopped after 10 s)
+  [agree] survey: MAD, NaN SRF_A addend: doesn't finish
+      no result: pim-cores doesn't finish (stopped after 10 s)
+  [agree] survey: MAC, NaN product (bank operand): finishes, 0x7E00
+      16 x 0x7E00
+  [agree] survey: ADD, NaN bank operand: finishes, the half value
+      16 x 0x7E00
+  [agree] survey: MUL, NaN bank operand: doesn't finish (guide, differences table)
+      no result: pim-cores doesn't finish (stopped after 10 s)
+  - NaN cases the spec doesn't state, measured for #118 (one run each, the NaN in every lane):
+  -     MAC, NaN accumulator (GRF_B[2] = 0x7E00), bank operand 1.0: 16 x 0x7E00
+
+=== summary
+  D4   AGREE    18/18 checks agree
+
+1 of 1 probes agree with the spec

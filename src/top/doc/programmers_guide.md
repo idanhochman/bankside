@@ -901,7 +901,7 @@ read and write cycles, in the theory of operation's
 | −0 | [TOP-FP-5], [TOP-FP-9] | kept: arithmetic gives IEEE's −0, moves copy it | every −0 lane reaches the bank as +0 (0x0000), from the host, the bank or arithmetic (probes D2, D27); never changes a non-zero value |
 | ReLU of −0 and of NaNs with the sign bit set | [TOP-FP-8] | by the sign bit: both become +0 | by value < 0: both passed unchanged; at the bank, −0 is +0 anyway, so the bank sees a difference only for 0xFC01 to 0xFFFF |
 | NaN bit patterns | [TOP-FP-6] | 0x7E00 | its `half` library's: the first NaN operand, quietened; 0x7FFF for an invalid operation |
-| A NaN into MUL, MAD, or an SRF_A operand of ADD | [TOP-FP-6] | 0x7E00, as any NaN result | no result: its model doesn't finish the run (probe D4) |
+| A NaN into MUL, MAD, or an SRF_A operand of ADD | [TOP-FP-6] | 0x7E00, as any NaN result | no result: its model doesn't finish the run (probe D4; the cases run, and those not run, are in the [survey](theory_of_operation.md#nan-results-compared)) |
 | Commands per JUMP fetch | [TOP-ISA-4] | 0 | 1 (each time the JUMP is fetched) |
 | `NOP n` length | [TOP-ISA-12] | *n* triggering commands; `NOP 0` = 1 | *n* clock cycles from its fetch, commands meanwhile dropped; `NOP 0` = 256 |
 | JUMP with IMM1 = 0 | [TOP-ISA-13] | never taken | taken; its 32-bit counter wraps to 2³² − 1 |

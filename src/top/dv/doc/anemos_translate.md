@@ -352,12 +352,14 @@ Each is **[bankside]**, DV's own.
    A bank operand's index field is written as 0 whatever it holds
    ([TOP-ISA-9]), and so is MOV's SRC1#. The VER-2 text now says so.
 7. **The NaN verdict is an interface.** `run(..., nan_check=f)` with
-   `f(tr) → (bool, detail)`. #119 wires `f` to the reference model (PR #156,
-   not merged, isn't used). Until then every time-out is a failure.
+   `f(tr) → (bool, detail)`. #119 wires `f` to the reference model (#114's
+   `Model`, merged in PR #156; not wired here). Until then every time-out
+   is a failure.
 8. **The model's parts of `test_tr_nop_insertion` and
    `test_tr_preserves_meaning` are #119's.** No rule-break report on the
    model, and the model's bank writes equal on the translated and original
-   kernels: both need the model, which isn't merged. Here, the rule checks
+   kernels: both need the cycle-level model (#115): #114's in-order
+   stand-in makes no [TOP-HAZ-3] or [TOP-HAZ-6] reports. Here, the rule checks
    use the assembler and a [TOP-HAZ-6] check of the test's own. Meaning is
    checked on structure: the same kernel instructions, in the same order
    (the assembler's walker against the probes' ANEMOS control model), with
