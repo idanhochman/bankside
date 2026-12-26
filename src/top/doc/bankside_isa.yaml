@@ -153,7 +153,8 @@ instructions:
     # src0 x src1: the same 16 pairs as MUL [TOP-ISA-22]; the paper's Table II
     # counts 28 (14 pairs) without naming the two it drops.
     # src2 must hold SRF_A; any other code is illegal [TOP-ISA-23]. (ANEMOS
-    # also accepts GRF_A, GRF_B, EVEN_BANK, ODD_BANK there.)
+    # also accepts GRF_A and GRF_B there as the addend, and a bank code,
+    # which adds +0: see the programmer's guide, MAD.)
     src2_idx: src1_idx
     legal:
       - src0: [GRF_A, GRF_B, EVEN_BANK, ODD_BANK]

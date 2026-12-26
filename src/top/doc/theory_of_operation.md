@@ -164,12 +164,17 @@ one debug read port, which the synthesis wrapper ties off ([TOP-HIER-7]).
     would give a wrong value with nothing to show it, and the assembler,
     the assertions and the model would all have to check one more rule. The
     saving is one 8-entry, 256-bit read multiplexer. ANEMOS shares in this
-    way, without a rule: its GRF_B port-1 address is the OR of the S2
-    source address and the delayed accumulator address
-    (`instr_decoder.cpp`, `grfb_rd_addr1`, at `f2d4018`, where
-    `MULT_STAGES` = 1; read, not run), so a MAC and the instruction issued
-    one cycle after it that also reads GRF_B through port 1 both read the
-    entry whose index is the OR of the two.
+    way, without a rule: its GRF_B port-1 address is the OR of the source
+    address and the delayed accumulator address (`instr_decoder.cpp`,
+    `grfb_rd_addr1`, at `f2d4018`, where `MULT_STAGES` = 1), so a MAC and
+    an instruction that reads GRF_B through port 1 in the cycle the MAC
+    reads its accumulator both read the entry whose index is the OR of the
+    two. That instruction is the one issued 1 command after a MAC with
+    register sources, and 2 commands after a MAC with a bank operand, whose
+    accumulator is read a cycle later (probe D22, #136). The accumulator is
+    one case of a wider ANEMOS behaviour: any operand ANEMOS reads after its
+    command's cycle shares its port with the next instruction's read, see
+    [ANEMOS's timing, compared](#anemoss-timing-compared) (#138).
 
   The cost of (a) is one more 8 × 256 read multiplexer and its write-through
   bypass; the PPA run (syn) measures it.
@@ -216,21 +221,23 @@ through `top`'s write-port select ([TOP-HIER-6]) and to the bank on
   reads "skip" as "the stage does nothing for it", which keeps the
   latency fixed. Options weighed:
   - (a) every write in S5 (chosen).
-  - (b) ANEMOS's timing: a MOV whose source is a register, and a bank store,
-    write in the cycle they are decoded, while bank loads and arithmetic
-    results go through its write pipeline (`instr_decoder.cpp`,
-    `grfa_wr_en_comb`, `even_out_en`, `wr_en_pipe[MULT_STAGES +
-    ADD_STAGES]`, at `f2d4018`; read, not run).
+  - (b) ANEMOS's timing: each kind of instruction writes at its own
+    latency, from 0 cycles after its command (a MOV whose source is a
+    register, and a bank store) to 3 (MAD and MAC with a bank operand),
+    and two writes to one file in the same cycle are merged into one
+    ([ANEMOS's timing, compared](#anemoss-timing-compared), measured by
+    probe D23).
   - (c) the paper's "skip" read as a shorter latency: MUL and ADD would
     write a cycle before MAC and MAD, MOV and FILL three cycles before.
 
   Under (b) and (c) an instruction can write before an older one:
-  `ADD GRF_A[0], GRF_A[1], GRF_A[1]` followed directly by
+  `ADD GRF_A[0], EVEN_BANK, GRF_A[1]` followed directly by
   `MOV GRF_A[0], SRF_M[1]` ends with the ADD's result, not the MOV's
-  (case H below). Two instructions can also write one file in the same
-  cycle (case I), which needs a second write port. Under (a) neither can
-  happen. The cost of (a) is latency: a MOV's result is readable 3 slots
-  later ([TOP-HAZ-3]), not on the next slot.
+  (case H′ below). Two instructions can also write one file in the same
+  cycle (cases H and I), which needs a second write port, or, as in
+  ANEMOS, gives neither value. Under (a) neither can happen. The cost of
+  (a) is latency: a MOV's result is readable 3 slots later ([TOP-HAZ-3]),
+  not on the next slot.
 - **[TOP-PIPE-4]** **Every slot is a pipeline entry.** Each cycle with
   `trig_valid` = 1 and `rst_n` = 1 puts exactly one entry into S1 ([TOP-IF-1]),
   and the entry moves one stage per cycle until it leaves S5, whatever
@@ -258,6 +265,81 @@ Instruction *i* issued in cycle *c*:
 |---|---|---|---|---|---|
 | stage | S1 | S2 | S3 | S4 | S5 |
 | events | fetch, decode, bank request | bank data, read sources | multiply | add, read accumulator | write |
+
+### ANEMOS's timing, compared
+
+In bankside every instruction reads its sources in S2, a MAC reads its
+accumulator in S4, and every write is in S5 ([TOP-PIPE-1]). Each read port
+then serves one instruction per cycle, with its own index, and each file
+takes at most one write per cycle ([TOP-ARCH-4], [TOP-ARCH-10]). ANEMOS, the
+second reference model ([VER-2]), times reads and writes by the kind of
+instruction instead. This section describes ANEMOS, not bankside: nothing in
+it is a bankside rule. **[ANEMOS]** (measured; #136, #137, #138)
+
+The table is what the probes of #116 measured on ANEMOS's pseudo-channel
+model, `pim-cores`, at commit `f2d4018` with its default `defs.h`
+(`MULT_STAGES` = `ADD_STAGES` = 1) and one command per cycle: probes D15,
+D22, D23, D24 and D26 of [anemos_probes.md](../dv/doc/anemos_probes.md).
+Cycles are counted from the instruction's own command (0).
+
+| Instruction | Register sources read | MAD's SRF_A addend, MAC's accumulator read | Write |
+|---|---|---|---|
+| MOV from a register; bank store | 0 | – | 0 |
+| MOV from a bank (load) | – (bank data at 1) | – | 1 |
+| ADD, MUL, register sources only | 0 | – | 1 |
+| ADD, MUL with a bank operand | 1 | – | 2 |
+| MAD, MAC, register sources only | 0 (not probed) | 1 | 2 |
+| MAD, MAC with a bank operand | 1 | 2 | 3 |
+
+ANEMOS's GRF_A and GRF_B have two read ports each, and one SRF port serves
+both SRF_M and SRF_A through a select (bankside: GRF_A 2, GRF_B 3, SRF_M and
+SRF_A one each). Two things follow from the table, and the probes show both:
+
+- **A late read shares its port with a younger instruction's read.** A read
+  at cycle 1 or 2 falls in the cycle of a later command, whose instruction
+  reads too. When two instructions read the same port in the same cycle,
+  the port's index is the bit-wise OR of the two indices (on the SRF port the
+  SRF_M/SRF_A select is ORed too, so SRF_A wins), and **both** instructions
+  get the entry at the ORed index. So a read of the same file 1 command
+  after an ADD or MUL with a bank operand, or after any MAD or MAC, and
+  2 commands after a MAD or MAC with a bank operand, may give both
+  instructions another entry. The MAC accumulator on GRF_B's port 1 is the
+  case [TOP-ARCH-10] already described (probe D22, #136); probe D26 found
+  the same on the SRF port and GRF_A's port 1 (#138). Equal indices are
+  unaffected (*i* | *i* = *i*).
+- **Two writes to one file in one cycle become one write.** An instruction
+  issued at command *c* with latency *L* writes at *c* + *L*. When two
+  writes to the same file fall in one cycle, ANEMOS's decoder makes one
+  write whose enable, index and source select are the bit-wise OR of the
+  two (probe D23, #137). For a MOV from an SRF (select 4) meeting an
+  arithmetic result (select 1, the FPU), the ORed select is 5, the even
+  bank's bus, which nothing drives then: the entry becomes 0x0000. Meeting
+  a bank load (select 5), it takes the load's column. When the younger
+  instruction has the shorter latency and its write lands first, the two
+  writes land out of order instead.
+
+**Worked cases.** [examples/anemos_timing.py](examples/anemos_timing.py)
+turns the table and the two rules into a cycle model and runs it on the
+probes' programs. It gives every value the probes measured: the 6 cells of
+D22, the 3 pairs of D26, the 3 cases of D15 and the 28 cells of D23
+([examples/anemos_timing.out](examples/anemos_timing.out)). Three of them,
+one command per cycle:
+
+| Program | Own entries | ANEMOS | Why |
+|---|---|---|---|
+| `MAC GRF_B[1], EVEN_BANK, SRF_M[0]`, `NOP 1`, `MOV ODD_BANK, GRF_B[2]` (GRF_B[*k*] = *k* + 1) | the store reads GRF_B[2], the MAC accumulates onto GRF_B[1] | both use GRF_B[3] | the bank MAC reads its accumulator at 2, the store reads port 1 at its own command, 2: index 1 \| 2 = 3 (D22) |
+| `MUL GRF_A[0], EVEN_BANK, SRF_M[2]`, `MOV GRF_A[5], SRF_M[1]` (SRF_M[*i*] = 2^(*i*+1), bank 1.0) | 8.0, 4.0 | 16.0, 16.0 | the MUL reads SRF_M at 1, the MOV at its own command, 1: SRF_M[2 \| 1] = SRF_M[3] (D26) |
+| `MAD GRF_A[0], GRF_A[1], SRF_M[2], SRF_A[2]`, `MOV GRF_A[5], SRF_M[1]` (GRF_A[1] = 2, SRF_A[*i*] = −2^(*i*+1)) | 8.0, 4.0 | 0.0, −16.0 | the addend is read at 1, with the MOV's read: index 3 and select SRF_A, so 2 × 8 + SRF_A[3] = 0 and the MOV copies SRF_A[3] (D26) |
+
+What the model assumes beyond the table: SRC0 of a GRF reads through port 1,
+SRC1 through port 2, the MAC accumulator through GRF_B's port 1. Every
+measured case agrees with that, but it wasn't read from ANEMOS's code. Not
+measured: the latencies of other configurations of ANEMOS, collisions on a
+GRF's port 2 other than [TOP-ISA-19]'s, and two arithmetic writes meeting
+(for example a MAD and, one command later, an ADD to the same file, both at
+cycle 2). The model predicts that the last also merges into one write,
+but its value depends on ANEMOS's FPU output in that cycle, which the
+model doesn't know.
 
 ## Hazards
 
@@ -653,6 +735,37 @@ if a check fails).
 - **[TOP-FP-5]** Special cases follow IEEE 754: 0 × ±Inf = NaN, Inf − Inf = NaN,
   any NaN input gives a NaN result, x + (−x) = +0, (−0) + (−0) = −0, and the
   sign of a product is the XOR of the operand signs. **[bankside]**
+  - **ANEMOS and −0.** ANEMOS's model writes +0 (0x0000) to the bank for
+    every lane that is −0, whether the −0 was written by the host, loaded
+    from the bank, or produced by its arithmetic (`MUL` 0 × −1): probes D2
+    and D27 of [anemos_probes.md](../dv/doc/anemos_probes.md) (#116, #132).
+    bankside keeps −0 as IEEE 754 gives it, and data movement copies it
+    ([TOP-FP-9]). This is an intended difference. **[bankside]** Options
+    weighed (#132):
+    - (a) keep IEEE −0 and record the difference (chosen). [TOP-FP-1] asks
+      for full IEEE behaviour, and the papers say nothing that would
+      overrule it.
+    - (b) follow ANEMOS as the tiebreaker: write +0 for every −0. It would
+      take a sign-clearing step on every write path, including the moves
+      that [TOP-FP-9] defines as bit copies, and it would break
+      (−0) + (−0) = −0. Nor does ANEMOS's model state it as a choice: it
+      computes with the `half` library's IEEE type, and the lost sign is
+      consistent with its values living in SystemC signals, where −0 == +0
+      makes a write of −0 over +0 no change (not verified). That is the
+      same kind of reason [NaN results compared](#nan-results-compared)
+      gives for not following ANEMOS's NaN bits.
+    - (c) keep the old text, which said ANEMOS copies −0. The probes show
+      it doesn't.
+
+    The difference never reaches a non-zero value. With a +0 operand and
+    with a −0 operand, ADD and MUL give results that are equal, both zeros,
+    or both NaN, for every one of the 65536 other operands, in either
+    operand position. MAD and MAC are an ADD of a MUL ([TOP-FP-3]), ReLU
+    gives +0 for both zeros, and moves copy. So, through any program, a lane
+    where bankside writes 0x8000 and ANEMOS writes 0x0000 is the only
+    effect, and a [VER-2] comparison that treats 0x0000 and 0x8000 as equal
+    needs no lane mask for it. Checked by
+    [examples/fp_relu_nan.py](examples/fp_relu_nan.py) (section 5).
 - **[TOP-FP-6]** Every NaN that MUL, ADD, MAC or MAD produces is the
   **canonical quiet NaN 0x7E00** (sign 0, exponent all ones, significand
   `10 0000 0000`). This holds whatever made the result a NaN: a NaN operand of
@@ -677,21 +790,51 @@ is a NaN. The bit pattern of a NaN result is fixed by [TOP-FP-6] alone.
 ### NaN results compared
 
 The cases below are each FP16 operation on the bits shown (`a + b` or
-`a × b`, with *a* first). The bankside column is [TOP-FP-6]. The ANEMOS
-column is the `half` library that its SystemC model computes with (half 2.2.0,
-`src/half.hpp` at ANEMOS commit `f2d4018`), compiled and run. The NumPy column
-is NumPy 2.5.1 `float16` on x86-64, run. Both alternatives propagate an input
-NaN, as IEEE 754-2019 recommends:
+`a × b`, with *a* first). The bankside column is [TOP-FP-6]. The "half 2.2.0"
+column is the `half` library that ANEMOS's SystemC model computes with
+(`src/half.hpp` at ANEMOS commit `f2d4018`), compiled and run on its own. The
+"ANEMOS's model" column is what ANEMOS's pseudo-channel model, `pim-cores`,
+wrote to the bank for the same lanes (probe D4 of
+[anemos_probes.md](../dv/doc/anemos_probes.md), #116, #133). The NumPy column
+is NumPy 2.5.1 `float16` on x86-64, run. The half library and NumPy both
+propagate an input NaN, as IEEE 754-2019 recommends:
 
-| Operation | Case | bankside ([TOP-FP-6]) | ANEMOS (half 2.2.0) | NumPy 2.5.1, x86-64 |
-|---|---|---|---|---|
-| ADD 0x7C00, 0xFC00 | Inf − Inf (invalid) | 0x7E00 | 0x7FFF | 0xFE00 |
-| MUL 0x0000, 0x7C00 | 0 × Inf (invalid) | 0x7E00 | 0x7FFF | 0xFE00 |
-| ADD 0xFE00, 0x3C00 | negative quiet NaN + 1 | 0x7E00 | 0xFE00 | 0xFE00 |
-| MUL 0x7C01, 0x3C00 | signalling NaN × 1 | 0x7E00 | 0x7E01 | 0x7E01 |
-| ADD 0x7E01, 0xFE02 | two NaNs | 0x7E00 | 0x7E01 | 0xFE02 |
-| ADD 0xFE02, 0x7E01 | the same, swapped | 0x7E00 | 0xFE02 | 0x7E01 |
-| ADD 0x3C00, 0xFE02 | NaN second | 0x7E00 | 0xFE02 | 0xFE02 |
+| Operation | Case | bankside ([TOP-FP-6]) | half 2.2.0 | ANEMOS's model (probe D4) | NumPy 2.5.1, x86-64 |
+|---|---|---|---|---|---|
+| ADD 0x7C00, 0xFC00 | Inf − Inf (invalid) | 0x7E00 | 0x7FFF | 0x7FFF | 0xFE00 |
+| MUL 0x0000, 0x7C00 | 0 × Inf (invalid) | 0x7E00 | 0x7FFF | no result | 0xFE00 |
+| ADD 0xFE00, 0x3C00 | negative quiet NaN + 1 | 0x7E00 | 0xFE00 | 0xFE00 | 0xFE00 |
+| MUL 0x7C01, 0x3C00 | signalling NaN × 1 | 0x7E00 | 0x7E01 | no result | 0x7E01 |
+| ADD 0x7E01, 0xFE02 | two NaNs | 0x7E00 | 0x7E01 | 0x7E01 | 0xFE02 |
+| ADD 0xFE02, 0x7E01 | the same, swapped | 0x7E00 | 0xFE02 | 0xFE02 | 0x7E01 |
+| ADD 0x3C00, 0xFE02 | NaN second | 0x7E00 | 0xFE02 | 0xFE02 | 0xFE02 |
+
+**ANEMOS's model and NaNs.** "No result" means that `pim-cores` doesn't
+finish the run: the probe stops it after 10 s, where a run normally takes well
+under a second, and one run left for 3 minutes didn't finish either. Probe
+D4's survey, one run each with the NaN in every lane:
+
+| Case | ANEMOS's model |
+|---|---|
+| ADD, NaN in a GRF or bank operand; Inf − Inf | finishes, the half value |
+| ADD, NaN in its SRF_A operand | doesn't finish |
+| MUL, NaN in a GRF or SRF_M operand; 0 × Inf | doesn't finish |
+| MUL, Inf × 1 (no NaN) | finishes, 0x7C00 |
+| MAD, NaN product (bank operand), or NaN SRF_A addend | doesn't finish |
+| MAC, NaN product (bank operand) | finishes, 0x7E00 |
+
+So the half column is what ANEMOS's arithmetic library computes, and
+ANEMOS's model gives it only where the run finishes. A kernel that puts a NaN
+into a MUL, a MAD or an SRF_A operand of an ADD has no ANEMOS result at all,
+and a [VER-2] run of it has nothing to compare. **[ANEMOS]** (measured), and
+nothing changes in bankside: [TOP-FP-6] stands. Options weighed (#133):
+(a) keep the half column, say what it is, and add the model's column and the
+survey (chosen); (b) keep only the ADD rows. (b) would drop the library's MUL
+values, which are still the reason [TOP-FP-6] doesn't follow ANEMOS. Which
+other NaN cases hang (a NaN in a MAC's accumulator, an ADD or MUL with a NaN
+bank operand) wasn't measured. Why it hangs isn't verified either; it is
+consistent with a NaN never comparing equal to itself, so that a SystemC
+signal written with a NaN always looks changed.
 
 What the cases show:
 
@@ -742,39 +885,51 @@ FP16 units on their own.
   (The same paper paragraph also says ReLU "returns zero if a given input value
   is a negative number"; −0 and NaNs aren't negative numbers, and the
   multiplexer sentence is the one that defines what happens to them.) bankside
-  therefore **intentionally differs** from ANEMOS on −0 and on NaNs with the
-  sign bit set, and only there: the two rules differ on 1024 of the 65536 input
-  patterns, 0x8000 and 0xFC01 to 0xFFFF. [VER-2] masks them.
+  therefore **intentionally differs** from ANEMOS's rule on −0 and on NaNs
+  with the sign bit set, and only there: the two rules
+  differ on 1024 of the 65536 input patterns, 0x8000 and 0xFC01 to 0xFFFF.
+  What reaches ANEMOS's bank is narrower, because its model writes every −0
+  lane as +0 anyway ([TOP-FP-5], probe D2): there the two differ on 1023:
+  0xFC01 to 0xFFFF, the NaNs with the sign bit set. That is what [VER-2] must
+  mask; the −0 lane is covered by comparing 0x0000 and 0x8000 as equal.
 
 - **[TOP-FP-9]** MOV with R = 0 and FILL copy each lane's 16 bits unchanged,
   NaNs included: a signalling NaN stays signalling, and a NaN's sign and payload
   are kept. With R = 1, MOV changes a lane only as [TOP-FP-8] says, so a NaN
   with the sign bit clear also passes bit for bit. [TOP-FP-6] applies to
   arithmetic results only. **[bankside]**. ANEMOS also copies the bits (the
-  run below shows 0x7C01 and 0xFC01 kept by its MOV(RELU) path).
+  run below shows 0x7C01 and 0xFC01 kept by its MOV(RELU) path, and probe D2
+  shows them reaching its bank), except −0, which reaches its bank as +0
+  ([TOP-FP-5], probe D27).
 
 ### ReLU compared
 
-Each input is one lane of a `MOV(RELU)`. The ANEMOS column is its `grf.cpp`
-expression on the half 2.2.0 type, compiled and run:
+Each input is one lane of a `MOV(RELU)`. The "ANEMOS (value < 0)" column is
+its `grf.cpp` expression on the half 2.2.0 type, compiled and run. The
+"ANEMOS's bank write" column is what ANEMOS's model stored to the bank for the
+same lane, through `MOV(RELU) GRF_A[0], EVEN_BANK` and through
+`MOV(RELU) GRF_B[2], GRF_A[1]`, each then stored (probe D2 of
+[anemos_probes.md](../dv/doc/anemos_probes.md); both paths gave the same):
 
-| Input | Class | bankside ([TOP-FP-8]) | ANEMOS (value < 0) |
-|---|---|---|---|
-| 0x3C00 | +1 | 0x3C00 | 0x3C00 |
-| 0xBC00 | −1 | 0x0000 | 0x0000 |
-| 0x0000 | +0 | 0x0000 | 0x0000 |
-| 0x8000 | −0 | 0x0000 | 0x8000 |
-| 0x8001 | smallest negative subnormal | 0x0000 | 0x0000 |
-| 0x7C00 | +Inf | 0x7C00 | 0x7C00 |
-| 0xFC00 | −Inf | 0x0000 | 0x0000 |
-| 0x7E00 | positive quiet NaN | 0x7E00 | 0x7E00 |
-| 0x7C01 | positive signalling NaN | 0x7C01 | 0x7C01 |
-| 0xFE00 | negative quiet NaN | 0x0000 | 0xFE00 |
-| 0xFC01 | negative signalling NaN | 0x0000 | 0xFC01 |
+| Input | Class | bankside ([TOP-FP-8]) | ANEMOS (value < 0) | ANEMOS's bank write (probe D2) |
+|---|---|---|---|---|
+| 0x3C00 | +1 | 0x3C00 | 0x3C00 | 0x3C00 |
+| 0xBC00 | −1 | 0x0000 | 0x0000 | 0x0000 |
+| 0x0000 | +0 | 0x0000 | 0x0000 | 0x0000 |
+| 0x8000 | −0 | 0x0000 | 0x8000 | 0x0000 |
+| 0x8001 | smallest negative subnormal | 0x0000 | 0x0000 | 0x0000 |
+| 0x7C00 | +Inf | 0x7C00 | 0x7C00 | 0x7C00 |
+| 0xFC00 | −Inf | 0x0000 | 0x0000 | 0x0000 |
+| 0x7E00 | positive quiet NaN | 0x7E00 | 0x7E00 | 0x7E00 |
+| 0x7C01 | positive signalling NaN | 0x7C01 | 0x7C01 | 0x7C01 |
+| 0xFE00 | negative quiet NaN | 0x0000 | 0xFE00 | 0xFE00 |
+| 0xFC01 | negative signalling NaN | 0x0000 | 0xFC01 | 0xFC01 |
 
 Where the options differ in a program: a kernel that loads a column holding
-−0 or a negative NaN with `MOV(RELU) GRF_A[0], EVEN_BANK` and stores it back
-writes 0x0000 in bankside and the input unchanged in ANEMOS. Combined with
+a negative NaN with `MOV(RELU) GRF_A[0], EVEN_BANK` and stores it back
+writes 0x0000 in bankside and the input unchanged in ANEMOS. A −0 input is
+cleared by bankside's ReLU and passed by ANEMOS's, but ANEMOS's model then
+stores it as 0x0000 too, so the bank sees no difference. Combined with
 [TOP-FP-6], a NaN that bankside's own arithmetic produces is always 0x7E00,
 whose sign bit is clear, so it survives a later ReLU as a NaN in both models;
 only NaNs with the sign bit set that come from the bank or the host are
@@ -981,22 +1136,41 @@ bank, 40 of them don't.
 
 ### Worked cases: all writes in S5
 
-Option (b) of [TOP-PIPE-1] against the chosen (a), from the same script,
-one trigger per cycle. Before the program GRF_A[1] = 0.5 and SRF_M[1] = 2.0.
+Option (b) of [TOP-PIPE-1], ANEMOS's timing
+([ANEMOS's timing, compared](#anemoss-timing-compared)), against the chosen
+(a), one command per cycle from cycle 1. Before the program GRF_A[0] = 0.125,
+GRF_A[1] = 0.5, SRF_M[1] = 2.0, and the bank column is 0.75. In bankside an
+instruction issued in cycle *c* writes in *c* + 4; in ANEMOS in *c* + *L*,
+with *L* from that table.
 
-- **Case H, write after write.**
-  `ADD GRF_A[0], GRF_A[1], GRF_A[1]` at PC 0, `MOV GRF_A[0], SRF_M[1]` at
-  PC 1. In order GRF_A[0] ends as 2.0, the MOV's value. With every write in
-  S5 the ADD writes in cycle 5 and the MOV in cycle 6, so GRF_A[0] = 2.0.
-  With ANEMOS's timing the MOV writes in its decode cycle, cycle 2, and the
-  ADD overwrites it in cycle 5, so GRF_A[0] = 1.0.
-- **Case I, two writes in one cycle.** The same ADD, then `NOP 3`, then
-  `MOV GRF_A[1], SRF_M[1]` issued in cycle 5. With ANEMOS's timing the ADD's
-  write of GRF_A[0] and the MOV's write of GRF_A[1] both fall in cycle 5,
-  so GRF_A needs two write ports. With every write in S5 they are in cycles
-  5 and 9.
+- **Case H, two writes to one entry in one cycle.**
+  `ADD GRF_A[0], GRF_A[1], GRF_A[1]` in cycle 1, `MOV GRF_A[0], SRF_M[1]` in
+  cycle 2. In order GRF_A[0] ends as 2.0, the MOV's value. With every write
+  in S5 the ADD writes in cycle 5 and the MOV in cycle 6, so GRF_A[0] = 2.0.
+  In ANEMOS the ADD (*L* = 1) and the MOV (*L* = 0) both write in cycle 2,
+  merged into one write from the undriven even bank bus, so GRF_A[0] =
+  0x0000. Probe D23 measured this (its case with the ADD and *d* = 1).
+- **Case H′, write after write out of order.**
+  `ADD GRF_A[0], EVEN_BANK, GRF_A[1]` in cycle 1, then the same MOV in
+  cycle 2. bankside: 2.0, as in case H. In ANEMOS the ADD has a bank
+  operand (*L* = 2) and writes in cycle 3, after the MOV's write in cycle 2,
+  so GRF_A[0] = 1.25, the ADD's value. Probe D23 measured this (the bank
+  ADD, *d* = 1).
+- **Case I, two writes to one file in one cycle.** The ADD of case H, then
+  `MOV GRF_A[1], SRF_M[1]` in cycle 2. bankside writes GRF_A[0] = 1.0 in
+  cycle 5 and GRF_A[1] = 2.0 in cycle 6, through its one write port. In
+  ANEMOS both writes fall in cycle 2 and become one write to
+  GRF_A[0 | 1] = GRF_A[1], from the undriven bus: GRF_A[1] = 0x0000, and
+  GRF_A[0] keeps 0.125. This one is predicted by the rule, not probed.
 
-Script: [examples/hazard_trace.py](examples/hazard_trace.py) (sections 4
-and 5), output [examples/hazard_trace.out](examples/hazard_trace.out). Rerun
-from the repo root: `.venv/bin/python src/top/doc/examples/hazard_trace.py`
-(exits non-zero if a check fails).
+Earlier versions of these cases modelled option (b) as ANEMOS's early MOV
+writes on bankside's five-stage latencies, read from ANEMOS's code. The
+probes showed ANEMOS's own latencies, and the merged write, instead (#137).
+
+Script: [examples/anemos_timing.py](examples/anemos_timing.py) (section 6),
+output [examples/anemos_timing.out](examples/anemos_timing.out). Rerun from
+the repo root: `.venv/bin/python src/top/doc/examples/anemos_timing.py`
+(exits non-zero if a check fails). bankside's side of each case is
+[TOP-PIPE-1]'s in-order result, which
+[examples/hazard_trace.py](examples/hazard_trace.py) checks on 20000 random
+programs.

@@ -549,10 +549,20 @@ encoded by [examples/check_isa.py](examples/check_isa.py):
   (Table II lists only SRF_A for SRC2), **[bankside]** (other values are
   illegal rather than ignored, so that a MAD never adds something other
   than what its SRC2 field names).
-  ANEMOS's decoder also accepts GRF_A, GRF_B, EVEN_BANK and ODD_BANK in SRC2
-  and routes them to the adder, indexed by SRC1#. bankside doesn't follow
-  it: the paper comes first. No ANEMOS kernel uses that: its convolution
-  kernels write `MAD GRFB0 EVEN_BANK SRFM0 SRFA0`.
+  ANEMOS's decoder also accepts GRF_A, GRF_B, EVEN_BANK and ODD_BANK in
+  SRC2. GRF_A and GRF_B are used as the addend, indexed by SRC1#. A bank
+  code adds +0: the MAD gives its rounded product alone (probe D13 of
+  [anemos_probes.md](../dv/doc/anemos_probes.md), #134, run with EVEN_BANK;
+  ODD_BANK not run). For example the word 0xA1140302 (opcode MAD, DST
+  GRF_A, SRC0 EVEN_BANK, SRC1 SRF_M, SRC2 EVEN_BANK, DST# 3, SRC1# 2) is
+  illegal in bankside, and in ANEMOS writes GRF_A[3] ← round(bank ×
+  SRF_M[2]). That fits ANEMOS's timing, where the bank column is on
+  its bus only in the cycle after the command and a MAD with a bank operand
+  reads its addend a cycle later
+  ([theory of operation](theory_of_operation.md#anemoss-timing-compared)),
+  but the cause wasn't checked. **[ANEMOS]** (measured) bankside doesn't
+  follow either: the paper comes first. No ANEMOS kernel uses that: its
+  convolution kernels write `MAD GRFB0 EVEN_BANK SRFM0 SRFA0`.
 - **[TOP-ISA-20]** The addend's index *j* is always the SRC1# field, whatever
   src1 is. There is no SRC2# field. **[paper]** (Section III-C: SRC1# and
   SRC2# "point to the same register index but in different register files
@@ -581,9 +591,27 @@ which checks each word against this table.
 The last row is legal in both, but ANEMOS computes something else: for a MAD
 with a bank src0 and src1 = GRF_B, its decoder writes SRC1# into GRF_A's
 second read address instead of GRF_B's (`src/instr_decoder.cpp`, the
-`OP_MAD` bank branch, at commit `f2d4018`; read, not run), so GRF_B is read
-at a stale index. That is an ANEMOS bug, not a bankside rule; comparisons
-against ANEMOS must leave this combination out.
+`OP_MAD` bank branch, at commit `f2d4018`). The MAD reads GRF_B through
+port 2 a cycle after its command, as every register operand of an
+instruction with a bank operand
+([theory of operation](theory_of_operation.md#anemoss-timing-compared)),
+and the index on that port then is whatever the next command's instruction
+puts there: GRF_B[0] if it doesn't read GRF_B through port 2, or the entry
+it reads if it does. Probe D15 (#135), with GRF_B[*k*] = *k* + 1, bank 1.0
+and SRF_A[3] = 0:
+
+| Commands, one per cycle | GRF_B entry the MAD multiplies by | GRF_B[1] ← |
+|---|---|---|
+| the MAD alone | GRF_B[0] | 1.0 |
+| the MAD, then `ADD GRF_A[7], GRF_A[0], GRF_B[5]` | GRF_B[5] | 6.0 |
+| `ADD GRF_A[7], GRF_A[0], GRF_B[6]`, then the MAD | GRF_B[0] | 1.0 |
+
+The last line shows the index isn't left over from an earlier instruction,
+as this guide said before #135; it comes from the next one.
+[examples/anemos_timing.py](examples/anemos_timing.py) (section 4) gives
+the three results from that rule. That is an ANEMOS bug, not a bankside
+rule; comparisons against ANEMOS must leave this combination out.
+**[ANEMOS]** (measured)
 
 ### MAC
 
@@ -741,14 +769,27 @@ state defined again:
 
 ANEMOS (commit `f2d4018`) is the second reference model ([VER-2] in the
 [verification requirements](../dv/README.md)). These are all the
-differences in encoding, control and data movement that the spec knows of,
-each next to its rule. The FP16 ones are in the
-[theory of operation](theory_of_operation.md#fp16-arithmetic) ([TOP-FP-6],
-[TOP-FP-8]). How VER-2 masks or excludes each is up to DV.
+differences that the spec knows of, each next to its rule; the FP16 ones are
+explained in the
+[theory of operation](theory_of_operation.md#fp16-arithmetic). How VER-2
+masks or excludes each is up to DV.
+
+Every row was run on ANEMOS itself by the probes of #116, one or more per
+row ([anemos_probes.md](../dv/doc/anemos_probes.md), on `pim-cores` with
+ANEMOS's default `defs.h` and one command per cycle; a cell that says "not
+checked" is the part a probe can't reach), and the table was settled against
+their results in #117. The timing rows (GRF_B read ports,
+other shared read ports, when writes land) follow from one table of ANEMOS's
+read and write cycles, in the theory of operation's
+[ANEMOS's timing, compared](theory_of_operation.md#anemoss-timing-compared).
 
 | Difference | Rule | bankside | ANEMOS |
 |---|---|---|---|
 | Field layout | [ANEMOS's layout](#anemoss-layout) | R at 12, 3-bit indices at 10–8, 6–4, 2–0 | R at 15, 5-bit indices at 14–10, 9–5, 4–0; control format identical |
+| −0 | [TOP-FP-5], [TOP-FP-9] | kept: arithmetic gives IEEE's −0, moves copy it | every −0 lane reaches the bank as +0 (0x0000), from the host, the bank or arithmetic (probes D2, D27); never changes a non-zero value |
+| ReLU of −0 and of NaNs with the sign bit set | [TOP-FP-8] | by the sign bit: both become +0 | by value < 0: both passed unchanged; at the bank, −0 is +0 anyway, so the bank sees a difference only for 0xFC01 to 0xFFFF |
+| NaN bit patterns | [TOP-FP-6] | 0x7E00 | its `half` library's: the first NaN operand, quietened; 0x7FFF for an invalid operation |
+| A NaN into MUL, MAD, or an SRF_A operand of ADD | [TOP-FP-6] | 0x7E00, as any NaN result | no result: its model doesn't finish the run (probe D4) |
 | Commands per JUMP fetch | [TOP-ISA-4] | 0 | 1 (each time the JUMP is fetched) |
 | `NOP n` length | [TOP-ISA-12] | *n* triggering commands; `NOP 0` = 1 | *n* clock cycles from its fetch, commands meanwhile dropped; `NOP 0` = 256 |
 | JUMP with IMM1 = 0 | [TOP-ISA-13] | never taken | taken; its 32-bit counter wraps to 2³² − 1 |
@@ -757,20 +798,21 @@ each next to its rule. The FP16 ones are in the
 | Nested loops | [TOP-ISA-28] | one loop state | the same |
 | EXIT | [TOP-ISA-5] | clears the loop state | PC ← 0 only |
 | Illegal words | [TOP-ISA-2], [TOP-ISA-24] | one-slot NOP, `err_illegal` | no check, no flag; a reserved opcode is a no-op, an illegal operand combination may partly execute |
-| MAD's SRC2 other than SRF_A | [TOP-ISA-23] | illegal | used as the addend |
+| MAD's SRC2 other than SRF_A | [TOP-ISA-23] | illegal | GRF_A, GRF_B: used as the addend, indexed by SRC1#; a bank code: adds +0, so the MAD gives the product alone (probe D13) |
 | MAC's SRC2 as assembled | [TOP-ISA-1] | GRF_B (1); the hardware ignores it | GRF_A (0); its decoder ignores it too, so the words differ only in bits 18–16 |
-| MAD with a bank src0 and src1 = GRF_B | [TOP-ISA-19] | as specified | reads GRF_B at a stale index (an ANEMOS bug, see [MAD](#mad)) |
+| MAD with a bank src0 and src1 = GRF_B | [TOP-ISA-19] | as specified | multiplies by the wrong GRF_B entry: GRF_B[0], or the entry the next command's instruction reads through GRF_B's port 2 (an ANEMOS bug, probe D15, see [MAD](#mad)) |
 | `MOV(RELU)` into an SRF or a bank | [TOP-ISA-30] | ReLU applied | R has no effect |
 | FILL | [TOP-ISA-16] | the four bank ↔ GRF moves | not implemented |
-| Configuration write while running | [TOP-IF-8] | ignored | applied; if an S5 write to the same file comes in the same cycle, the two are ORed bit by bit (enable, index, source select) |
+| Configuration write while running | [TOP-IF-8] | ignored | applied (probe D17); through its command interface it never falls in the cycle of an instruction's write to the same file, so its decoder's OR of the two can't happen there ([TOP-IF-8]) |
 | `err_illegal` | [TOP-ISA-2] | exists | none |
-| Index values 8 to 31 | [ANEMOS's layout](#anemoss-layout) | can't be encoded | encodable; its files have 8 entries, and they read 0 for an index above 7 and ignore a write to one (`rf_twoport.h`, `rf_threeport.h`; read, not run) |
+| Index values 8 to 31 | [ANEMOS's layout](#anemoss-layout) | can't be encoded | encodable; its files have 8 entries, and they read 0 for an index above 7 and ignore a write to one (`rf_twoport.h`, `rf_threeport.h`; probe D19) |
 | Register files on reset | [TOP-ARCH-5], [TOP-ARCH-9] | kept; never-written entries hold an unpredicted power-up value | cleared to 0 |
 | A read in the cycle its entry is written | [TOP-HAZ-1] | write-through: the new value | the stored, old value (its gap slots differ anyway, [TOP-HAZ-3]) |
-| GRF_B read ports | [TOP-ARCH-10] | 3: the MAC accumulator has its own | 2: the accumulator's index is ORed into port 1's, so a GRF_B read through port 1 in the same cycle reads the ORed index |
-| When MOV and bank stores write | [TOP-PIPE-1] | in S5, like every other write: at most one write per cycle, in program order | a MOV from a register, and a bank store, write in the cycle they are decoded; bank loads and arithmetic through its write pipeline |
+| GRF_B read ports | [TOP-ARCH-10] | 3: the MAC accumulator has its own | 2: the accumulator's index is ORed into port 1's, so the MAC and the instruction that reads GRF_B through port 1 1 command after a MAC with register sources, or 2 commands after a MAC with a bank operand, both read the entry at the ORed index (probe D22) |
+| Other shared read ports | [TOP-ARCH-10] | each read port serves one instruction per cycle; SRF_M and SRF_A have a port each | an operand read after its command's cycle (every register operand of an ADD, MUL, MAD or MAC with a bank operand; MAD's addend) shares its port with the next instruction's read, and both read the entry at the ORed index: a read of the same file 1 command after an ADD, MUL, MAD or MAC with a bank operand or a MAD with register sources, and 2 after a MAD with a bank operand (its addend); SRF_M and SRF_A share one port (probe D26). The MAC accumulator is the row above |
+| When writes land | [TOP-PIPE-1] | in S5, like every other write: at most one write per cycle, in program order | at the instruction's own latency, 0 to 3 cycles after its command (0 for a MOV from a register and a bank store); a younger instruction can write before an older one, and two writes to one file in one cycle become one write with index and source select ORed, which gives 0x0000 in case H (probe D23) |
 | Bank read after a bank store to the same column | [TOP-HAZ-6] | at least 4 slots apart (v1 bank, write first on the same edge) | the store is driven on the bank bus in its own command's cycle; when a later read sees it depends on ANEMOS's DRAM side, outside its unit (not checked) |
-| State before the first reset | [TOP-IF-13] | undefined until the end of the first reset cycle; the host resets first | its clocked threads run their reset branch at time 0 (read, not run) |
+| State before the first reset | [TOP-IF-13] | undefined until the end of the first reset cycle; the host resets first | no undefined state: without any reset, the PC is 0 and every entry reads 0 (probe D25; whether from a reset branch at time 0 or from initial values isn't told apart) |
 | `busy` output | [TOP-IF-7] | 1 from the cycle after a trigger until 4 cycles after the last one, longer inside a NOP or a loop | none |
 
 Same in both, so nothing to mask: the rising clock edge ([TOP-ARCH-11]),
