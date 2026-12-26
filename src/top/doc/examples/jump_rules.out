@@ -1,0 +1,73 @@
+Programs: 41370 (1 to 4 words from MOV, EXIT, JUMP -0..3, 0..2; then EXIT)
+1. soundness: 23484 programs with a run-time report. A program with a run-time report
+   of a rule breaks that rule in the text. The first [TOP-ISA-6] report, and every [TOP-ISA-7]
+   report before it, names a pair that breaks the rule in the text. In 1365 programs a later
+   report names a pair that doesn't: once one JUMP has run under another's loop state
+   ([TOP-ISA-28]), a JUMP with IMM1 = 0 can be taken, and reach what the text can't show.
+2. reach: 8580 programs resolve a JUMP whose body holds a JUMP: all report [TOP-ISA-6]
+          14808 programs keep [TOP-ISA-6] and resolve a JUMP breaking [TOP-ISA-7]: all report it
+3. guide: 50928 [TOP-ISA-7] pairs; each is a [TOP-ISA-6] break exactly when the guide says
+
+1a. The shortest such program (pairs are (first JUMP's PC, other JUMP's PC); each distinct report once):
+    PC 0  JUMP -0, 0
+    PC 1  JUMP -1, 0
+    PC 2  JUMP -1, 2
+    PC 3  EXIT
+  text:     [TOP-ISA-6] [(2, 1)], [TOP-ISA-7] [(1, 2), (2, 1)]
+  run-time: [TOP-ISA-6] [(1, 2)], [TOP-ISA-7] [(1, 2), (2, 1), (1, 0)], no EXIT in 200 slots
+
+4a. Case 9:
+    PC 0  MOV
+    PC 1  JUMP -1, 1
+    PC 2  JUMP -2, 0
+    PC 3  EXIT
+  text:     [TOP-ISA-6] kept, [TOP-ISA-7] [(1, 2)]
+  run-time: [TOP-ISA-6] none, [TOP-ISA-7] [(1, 2)], reaches EXIT
+
+4b. Option 'a target also when IMM1 = 0' (not chosen) adds a [TOP-ISA-7] break the run
+    never shows in 3429 programs that keep both rules as chosen and resolve that JUMP.
+    Shortest with no illegal JUMP:
+
+    PC 0  MOV
+    PC 1  JUMP -1, 0
+    PC 2  MOV
+    PC 3  JUMP -2, 0
+    PC 4  EXIT
+  text:     [TOP-ISA-6] kept, [TOP-ISA-7] kept
+  run-time: [TOP-ISA-6] none, [TOP-ISA-7] none, reaches EXIT
+  text if a JUMP with IMM1 = 0 had a target: [TOP-ISA-7] [(3, 1)]
+
+4c. Option 'a body also when IMM1 = 0' (not chosen) adds a [TOP-ISA-6] break the run
+    never shows in 30 programs that keep both rules as chosen and resolve that JUMP.
+    Shortest with no illegal JUMP:
+
+    PC 0  MOV
+    PC 1  JUMP -1, 0
+    PC 2  MOV
+    PC 3  JUMP -2, 0
+    PC 4  EXIT
+  text:     [TOP-ISA-6] kept, [TOP-ISA-7] kept
+  run-time: [TOP-ISA-6] none, [TOP-ISA-7] none, reaches EXIT
+  text if a JUMP with IMM1 = 0 had a body: [TOP-ISA-6] [(3, 1)]
+
+4d. The guide's example for the target clause:
+    PC 0  MOV
+    PC 1  JUMP -1, 1
+    PC 2  MOV
+    PC 3  JUMP -2, 0
+    PC 4  EXIT
+  text:     [TOP-ISA-6] kept, [TOP-ISA-7] kept
+  run-time: [TOP-ISA-6] none, [TOP-ISA-7] none, reaches EXIT
+  text if a JUMP with IMM1 = 0 had a target: [TOP-ISA-7] [(3, 1)]
+
+4e. The guide's example for the body:
+    PC 0  MOV
+    PC 1  JUMP -1, 1
+    PC 2  MOV
+    PC 3  JUMP -3, 0
+    PC 4  EXIT
+  text:     [TOP-ISA-6] kept, [TOP-ISA-7] kept
+  run-time: [TOP-ISA-6] none, [TOP-ISA-7] none, reaches EXIT
+  text if a JUMP with IMM1 = 0 had a body: [TOP-ISA-6] [(3, 1)]
+
+ok   the text rules and the run-time checks agree as the guide states
