@@ -36,9 +36,6 @@ that names it, one row throughout. Values are lane 0 only, FP16-exact.
      programs with loads and stores: every program keeping [TOP-HAZ-3] and
      [TOP-HAZ-6] matches in-order execution, and every bank read returns
      what [TOP-HAZ-7] says.
-  5. [TOP-PIPE-1] against ANEMOS's early writes (a MOV from a register and a
-     bank store written in the decode cycle): a write-after-write case that
-     ends out of order (H) and two writes to one file in one cycle (I).
 
 Run from the repo root:
     .venv/bin/python src/top/doc/examples/hazard_trace.py
@@ -109,7 +106,7 @@ def is_bank(entry):
 
 
 def pipeline(program, init, triggers, write_through=True, log=None,
-             bank_write_first=True, early=None):
+             bank_write_first=True):
     """Cycle-level run. Returns (registers and bank columns, list of S2 reads
     as (instruction index, entry, cycle, value), issue cycles, list of bank
     reads as (instruction index, column, cycle, value)).
@@ -118,16 +115,11 @@ def pipeline(program, init, triggers, write_through=True, log=None,
     end of that cycle ([TOP-IF-2]); a bank store is written at the end of its
     S5 cycle ([TOP-IF-3]). bank_write_first: a store and a read on the same
     edge give the read the stored data (the v1 bank, chosen); otherwise the
-    read gets the data from before the store.
-
-    early(ins) True: the instruction reads its sources and writes its
-    destination in its S1 cycle, as ANEMOS does for MOV from a register and
-    for bank stores (the R9 alternative); every other write stays in S5."""
+    read gets the data from before the store."""
     issue = schedule(program, triggers)
     regs = dict(init)
     results, s2vals, s1vals, s2log, banklog = {}, {}, {}, [], []
-    wcyc = {i: (c if early and early(program[i]) else c + 4)
-            for i, c in enumerate(issue) if c is not None}
+    wcyc = {i: c + 4 for i, c in enumerate(issue) if c is not None}
     last = max(c for c in issue if c is not None) + 4
     for t in range(1, last + 1):
         writes = [i for i in sorted(wcyc) if wcyc[i] == t]
@@ -151,12 +143,8 @@ def pipeline(program, init, triggers, write_through=True, log=None,
                         s1vals[(i, s)] = v
                         banklog.append((i, s, t, v))
                         events.append(f"PC {i} S1 bank read {s} = {v}" + (" (store of this edge)" if through else ""))
-                if early and early(program[i]):
-                    vals = [s1vals[(i, s)] if is_bank(s) else regs[s] for s in srcs]
-                    results[i] = compute(op, vals)
-                    events.append(f"PC {i} S1 reads " + ", ".join(srcs) + f" (early write)")
         for i, c in enumerate(issue):
-            if c is None or (early and early(program[i])):
+            if c is None:
                 continue
             op, dst, srcs = program[i]
             if c + 1 == t:              # S2: sources
@@ -180,8 +168,7 @@ def pipeline(program, init, triggers, write_through=True, log=None,
                 events.append(f"PC {i} S4 reads {dst} = {acc}" + (" (write-through)" if through else "")
                               + f"; result {results[i]}")
         for i in writes:                # in program order: the newest wins
-            stage = "S1" if early and early(program[i]) and wcyc[i] == issue[i] else "S5"
-            events.append(f"PC {i} {stage} writes {program[i][1]} <- {results[i]}")
+            events.append(f"PC {i} S5 writes {program[i][1]} <- {results[i]}")
             regs[program[i][1]] = results[i]
         if log is not None:
             trig = "trigger" if t <= len(triggers) and triggers[t - 1] else "bubble "
@@ -533,53 +520,6 @@ print(f"   the same reads against draft 0.1's 'old data' (newest store 4 or more
       f"matching {b_reads_old}\n")
 if b_legal_ok != b_legal or b_reads_ok != b_reads or b_legal_rf_ok == b_legal or b_reads_old == b_reads:
     failures.append("random bank programs")
-
-# 5. R9: every write in S5, against ANEMOS's early writes ----------------------------
-print("5. [TOP-PIPE-1]: every write in S5, against writing MOV and bank stores in S1 (ANEMOS)\n")
-
-
-def anemos_early(ins):
-    """ANEMOS writes a MOV whose source is not a bank, and a bank store, in its
-    decode cycle (instr_decoder.cpp: grfa_wr_en_comb, even_out_en); bank loads
-    and arithmetic go through its write pipe."""
-    return ins[0] == "MOV" and not is_bank(ins[2][0])
-
-
-def r9_case(title, prog, entry, init=BINIT):
-    print(title)
-    for pc, ins in enumerate(prog):
-        print(f"    PC {pc}  {bank_text(ins)}")
-    ref = in_order(prog, init)[entry]
-    s5 = pipeline(prog, init, [1] * 10, True)[0][entry]
-    log = []
-    early = pipeline(prog, init, [1] * 10, False, log, early=anemos_early)[0][entry]
-    issue = schedule(prog, [1] * 10)
-    wc = {}
-    for i, c in enumerate(issue):
-        if c is not None:
-            w = c if anemos_early(prog[i]) else c + 4
-            f = prog[i][1].split("[")[0].split("@")[0]
-            wc.setdefault((f, w), []).append(i)
-    two = {k: v for k, v in wc.items() if len(v) > 1}
-    print("  early writes (S1 for MOV and bank stores):")
-    print("\n".join(log).replace("@", " col "))
-    print(f"  {entry.replace('@', ' col ')}: in order {ref}, all writes in S5 {s5}, early writes {early}"
-          + (f"; two writes to {', '.join(f'{f} in cycle {w}' for (f, w) in two)}" if two else ""))
-    print()
-    return ref, s5, early, two
-
-
-ref, s5, early, _ = r9_case("Case H: a MOV right after an ADD to the same entry (write after write)",
-                            [("ADD", "GRF_A[0]", ["GRF_A[1]", "GRF_A[1]"]),
-                             ("MOV", "GRF_A[0]", ["SRF_M[1]"])], "GRF_A[0]")
-if not (s5 == ref != early):
-    failures.append("case H")
-ref, s5, early, two = r9_case("Case I: a MOV 4 slots after an ADD to the same file (one write port)",
-                              [("ADD", "GRF_A[0]", ["GRF_A[1]", "GRF_A[1]"]),
-                               ("NOP", 3),
-                               ("MOV", "GRF_A[1]", ["SRF_M[1]"])], "GRF_A[1]")
-if not two:
-    failures.append("case I")
 
 if failures:
     print("\nFAIL:", *failures, sep="\n  ")

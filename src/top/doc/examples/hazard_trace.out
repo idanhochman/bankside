@@ -222,35 +222,5 @@ Case G: program F with a bubble after PC 1 (k = 3 slots but 4 cycles)
    bank reads checked against [TOP-HAZ-7] (newest store with S5 cycle <= read's S1 cycle): 33137; matching: 33137
    the same reads against draft 0.1's 'old data' (newest store 4 or more slots earlier): matching 32248
 
-5. [TOP-PIPE-1]: every write in S5, against writing MOV and bank stores in S1 (ANEMOS)
-
-Case H: a MOV right after an ADD to the same entry (write after write)
-    PC 0  ADD GRF_A[0], GRF_A[1], GRF_A[1]
-    PC 1  MOV GRF_A[0], SRF_M[1]
-  early writes (S1 for MOV and bank stores):
-    cycle  1 trigger  -
-    cycle  2 trigger  PC 1 S1 reads SRF_M[1] (early write); PC 0 S2 reads GRF_A[1] = 0.5; PC 0 S2 reads GRF_A[1] = 0.5; PC 1 S1 writes GRF_A[0] <- 2.0
-    cycle  3 trigger  -
-    cycle  4 trigger  -
-    cycle  5 trigger  PC 0 S5 writes GRF_A[0] <- 1.0
-    cycle  6 trigger  -
-  GRF_A[0]: in order 2.0, all writes in S5 2.0, early writes 1.0
-
-Case I: a MOV 4 slots after an ADD to the same file (one write port)
-    PC 0  ADD GRF_A[0], GRF_A[1], GRF_A[1]
-    PC 1  NOP 3
-    PC 2  MOV GRF_A[1], SRF_M[1]
-  early writes (S1 for MOV and bank stores):
-    cycle  1 trigger  -
-    cycle  2 trigger  PC 0 S2 reads GRF_A[1] = 0.5; PC 0 S2 reads GRF_A[1] = 0.5
-    cycle  3 trigger  -
-    cycle  4 trigger  -
-    cycle  5 trigger  PC 2 S1 reads SRF_M[1] (early write); PC 0 S5 writes GRF_A[0] <- 1.0; PC 2 S1 writes GRF_A[1] <- 2.0
-    cycle  6 trigger  -
-    cycle  7 trigger  -
-    cycle  8 trigger  -
-    cycle  9 trigger  -
-  GRF_A[1]: in order 2.0, all writes in S5 2.0, early writes 2.0; two writes to GRF_A in cycle 5
-
 
 ok   all checks pass
