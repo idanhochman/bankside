@@ -1,0 +1,21 @@
+dump: src/top/dv/anemos/sim/run/kernels/toy/pch_wave.fst
+run: .venv/bin/python src/top/dv/doc/anemos_toy.py
+signals:
+  - clk
+  - RD
+  - WR
+  - {name: PC, format: dec}
+  - instr
+  - {name: row_addr, format: dec}
+  - {name: col_addr, format: dec}
+  - even_bus
+  - grfa_wr_en
+  - grfa_out1
+from: 101657ps
+to: 121655ps
+markers:
+  - {at: 104990ps, label: load}
+  - {at: 108323ps, label: data}
+  - {at: 111656ps, label: ADD}
+  - {at: 118322ps, label: store}
+width: 1600
