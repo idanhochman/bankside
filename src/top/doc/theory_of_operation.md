@@ -812,16 +812,20 @@ propagate an input NaN, as IEEE 754-2019 recommends:
 **ANEMOS's model and NaNs.** "No result" means that `pim-cores` doesn't
 finish the run: the probe stops it after 10 s, where a run normally takes well
 under a second, and one run left for 3 minutes didn't finish either. Probe
-D4's survey, one run each with the NaN in every lane:
+D4's survey, one run each with the NaN (0x7E00) in every lane, at bankside
+`30168f0` with ANEMOS `f2d4018` and its default `defs.h` (the bank-operand
+ADD and MUL and the MAC accumulator rows were added by #147; the run's
+output is [anemos_nan_survey.out](examples/anemos_nan_survey.out)):
 
 | Case | ANEMOS's model |
 |---|---|
 | ADD, NaN in a GRF or bank operand; Inf − Inf | finishes, the half value |
 | ADD, NaN in its SRF_A operand | doesn't finish |
-| MUL, NaN in a GRF or SRF_M operand; 0 × Inf | doesn't finish |
+| MUL, NaN in a GRF, bank or SRF_M operand; 0 × Inf | doesn't finish |
 | MUL, Inf × 1 (no NaN) | finishes, 0x7C00 |
 | MAD, NaN product (bank operand), or NaN SRF_A addend | doesn't finish |
 | MAC, NaN product (bank operand) | finishes, 0x7E00 |
+| MAC, NaN accumulator (GRF_B), bank operand 1.0 | finishes, 0x7E00 |
 
 So the half column is what ANEMOS's arithmetic library computes, and
 ANEMOS's model gives it only where the run finishes. A kernel that puts a NaN
@@ -830,10 +834,19 @@ and a [VER-2] run of it has nothing to compare. **[ANEMOS]** (measured), and
 nothing changes in bankside: [TOP-FP-6] stands. Options weighed (#133):
 (a) keep the half column, say what it is, and add the model's column and the
 survey (chosen); (b) keep only the ADD rows. (b) would drop the library's MUL
-values, which are still the reason [TOP-FP-6] doesn't follow ANEMOS. Which
-other NaN cases hang (a NaN in a MAC's accumulator, an ADD or MUL with a NaN
-bank operand) wasn't measured. Why it hangs isn't verified either; it is
-consistent with a NaN never comparing equal to itself, so that a SystemC
+values, which are still the reason [TOP-FP-6] doesn't follow ANEMOS. The
+bank-operand ADD (`ADD GRF_A[2], EVEN_BANK, GRF_A[1]`), the bank-operand MUL
+(`MUL GRF_A[2], EVEN_BANK, SRF_M[0]`) and the MAC accumulator
+(`MAC GRF_B[2], EVEN_BANK, SRF_M[0]`, GRF_B[2] = NaN) rows were measured in
+#147 and added to the survey in #152. **[ANEMOS]** (measured). Options
+weighed (#152): (a) add them to the table and narrow the unmeasured list
+(chosen: the table is then the one place that lists what ANEMOS does, and
+[VER-2]'s runner can read every measured case from it); (b) only drop them
+from the unmeasured list, which would leave two measured results stated
+nowhere in the spec. Still not measured: a NaN in only some lanes of a
+survey case, and a NaN in an operand position the survey doesn't name (for
+example a MAD with a NaN GRF operand, or a MAC with a NaN in a register
+product operand). Why it hangs isn't verified either; it is consistent with a NaN never comparing equal to itself, so that a SystemC
 signal written with a NaN always looks changed.
 
 What the cases show:
