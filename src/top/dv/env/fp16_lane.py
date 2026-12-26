@@ -64,16 +64,6 @@ def mul(a, b):
         return _canon((_f(a) * _f(b)).view(np.uint16))
 
 
-def mad(a, b, c):
-    """round(round(a × b) + c): two roundings ([TOP-FP-3])."""
-    return add(mul(a, b), c)
-
-
-def mac(acc, a, b):
-    """round(acc + round(a × b)): two roundings ([TOP-FP-3])."""
-    return add(acc, mul(a, b))
-
-
 def relu(x):
     """[TOP-FP-8]: +0 where the sign bit is 1, the bits unchanged where it
     is 0. The exponent and significand are not looked at."""

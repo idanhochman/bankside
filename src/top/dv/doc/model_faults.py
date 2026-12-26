@@ -27,9 +27,11 @@ REPO = Path(__file__).resolve().parents[4]
 
 # name: (module, exact text, replacement, what it breaks)
 FAULTS = {
-    "fused_mad": ("fp16_lane", "    return add(mul(a, b), c)",
-                  "    with np.errstate(all='ignore'):\n"
-                  "        return _canon((_f(a).astype(np.float64) * _f(b) + _f(c)).astype(np.float16).view(np.uint16))",
+    "fused_mad": ("model_core", "        return fp.add(prod, _vec(vals[2]))",
+                  "        import numpy as np\n"
+                  "        f = lambda x: fp.u16(x).view(np.float16).astype(np.float64)\n"
+                  "        exact = f(_vec(vals[0])) * f(_vec(vals[1])) + f(_vec(vals[2]))\n"
+                  "        return fp._canon(exact.astype(np.float16).view(np.uint16))",
                   "MAD fused: one rounding, not two ([TOP-FP-3])"),
     "fused_mac": ("model_core", "        return fp.add(acc, prod)",
                   "        import numpy as np\n"
@@ -54,7 +56,7 @@ FAULTS = {
                        "        return fp.relu(v) if op.relu and op.dst.kind != 'bank' else v",
                        "R ignored for a bank destination (ANEMOS, [TOP-ISA-30])"),
     "fill_relu": ("model_core", 'relu = bool(isa.INSTRS[d.name].relu == "allowed" and f["relu"])',
-                  'relu = bool(f["relu"])', "FILL applies R ([TOP-ISA-16] says it is ignored)"),
+                  'relu = bool(d.format == "data" and f["relu"])', "FILL applies R ([TOP-ISA-16] says it is ignored)"),
     "srf_lane1": ("model_core", "            v = src if isinstance(src, int) else int(src[0])",
                   "            v = src if isinstance(src, int) else int(src[1])",
                   "GRF -> SRF takes lane 1, not lane 0 ([TOP-ISA-29])"),
