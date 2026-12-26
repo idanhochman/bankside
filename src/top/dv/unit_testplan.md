@@ -35,6 +35,7 @@ task then changes it to **pass** with the commit and the command.
 | Tests | Status |
 |---|---|
 | `test_isa.py`, `test_asm.py`, `test_asm_rules.py` (#113) | **pass** at `38608d8`: `.venv/bin/python -m pytest src/top/dv/unit --seed 1` ([review page](doc/asm.md)) |
+| `test_model_ops.py`, `test_model_fp.py`, `test_model_control.py`, `test_model_flags.py` (#114) | **pass**: `.venv/bin/python -m pytest src/top/dv/unit --seed 1` ([review page](doc/model.md)) |
 | every other test below | planned |
 
 [VER-1]: README.md#three-independent-checks
@@ -67,8 +68,9 @@ src/top/dv/
     asm.py                assembler, disassembler, programming-rule checks            #113
     fp16_lane.py          the FP16 lane operations of the model ([TOP-FP-*])          #114
     model_core.py         state, written flags, decode, one slot's semantics          #114
-    model.py              the cycle-level model: Model, CycleIn, CycleOut, Report     #115
-    bank.py               the v1 bank: two banks, write first on the same edge        #115
+    model.py              Model, CycleIn, CycleOut, Report; in-order stand-in         #114
+                          the cycle level under the same interface                    #115
+    bank.py               the v1 bank: two banks, write first on the same edge        #114, #115
     harness.py            host-side helpers: reset, load, run a stream, drain, read   #114, #115
     anemos_translate.py   ANEMOS words to bankside words, NOP insertion, exclusions   #118
     anemos_stream.py      the ANEMOS and bankside host command streams                #118
@@ -78,6 +80,8 @@ src/top/dv/
     pytest.ini            options, markers
     conftest.py           sys.path, --seed, the rerun line on a failure
     np_oracle.py          the NumPy oracle: imports NumPy only, nothing from env/
+    model_util.py         test-side helpers: lane packing, FP16 operands, a bench    #114
+    model_spec_cases.py   the guide's control-flow tables, read at run time           #114
     spec_cases.py         reads worked cases out of the spec text at run time
     test_*.py             the tests below
   anemos/                 ANEMOS as an external dependency                            #112
@@ -336,7 +340,15 @@ in its S1 cycle. Its tests use only programs that keep every programming
 rule and look only at results, not cycles, so they pass unchanged when #115
 puts the real pipeline under the same `Model` interface. The zero-latency
 mode stays as `Model(inorder=True)`: the cycle level is checked against it
-(`test_random_inorder`).
+(`test_random_inorder`). As built (#114): the stand-in runs each slot's
+whole datapath in the cycle after its trigger, not in its S1 cycle, since
+the bank's data arrives then ([TOP-IF-2]) and the bank stays outside the
+model; `busy`, `err_illegal`, `bank_rd`, the configuration gate and the
+debug read already follow their cycle rules. The SRF paths of
+`test_relu_exhaustive` and `test_copy_bits_exhaustive` move one value per
+instruction, so all 65536 patterns go through `model_core.execute` (the
+code `step` runs for a slot) and a seeded 2048 through `step`, to keep the
+CI budget ([review page](doc/model.md)).
 
 ## What "against plain NumPy maths" means
 
