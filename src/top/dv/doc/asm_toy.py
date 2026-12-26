@@ -5,7 +5,10 @@ Owner: DV. Prints, from the merged spec and the code at this commit:
    bit ranges, as test_asm_zero_fill does;
 2. the slot trace of [TOP-HAZ-3] for the theory of operation's case B and
    the guide's ReLU loop (n = 2), as test_rule_* see them;
-3. the guide's cases 6 to 9, with the rules each breaks.
+3. the guide's cases 6 to 9, with the rules each breaks;
+4. the program-text rules of [TOP-ISA-6] and [TOP-ISA-7] (#145, #150): the
+   guide's worked case where the options differ, and the cases
+   test_rule_jump_text_rules adds, with the findings of each.
 
     .venv/bin/python src/top/dv/doc/asm_toy.py
 """
@@ -80,6 +83,37 @@ def main():
             print(f"- case {k}: accepted")
         except asm.AsmError as e:
             print(f"- case {k}: rejected: " + "; ".join(str(f) for f in e.findings))
+    print()
+    print("## 4. The JUMP text rules\n")
+    trace_table("Guide, JUMP rules, worked case where the options differ: "
+                "PC 3's offset points at the JUMP at PC 1, but its IMM1 = 0",
+                spec_cases.jump_rules_case())
+    m = "MOV GRF_A[0], EVEN_BANK"
+    print("| Program (one word per PC) | Findings | Why |")
+    print("|---|---|---|")
+    for words, why in JUMP_TEXT_CASES:
+        src = "\n".join(m if w == "MOV" else w for w in words) + "\n"
+        prog = asm.assemble(src, allow=set(asm.WAIVABLE))
+        got = "; ".join(f"{f.rule} at PC {f.pc}" for f in prog.findings) or "none"
+        shown = " / ".join(f"`{w}`" for w in words)
+        print(f"| {shown} | {got} | {why} |")
+    print()
+
+
+JUMP_TEXT_CASES = [
+    (["MOV", "JUMP -1, 1", "MOV", "JUMP -2, 0", "EXIT"],
+     "PC 3 has IMM1 = 0: no target, no body"),
+    (["MOV", "JUMP -0, 1", "JUMP -2, 1", "EXIT"],
+     "PC 1 is illegal: no word after it counts; and an illegal JUMP in PC 2's body isn't [TOP-ISA-6]"),
+    (["MOV", "JUMP -1, 1", "JUMP -0, 1", "EXIT"],
+     "an illegal JUMP word right after a legal JUMP"),
+    (["JUMP -0, 1", "MOV", "JUMP -2, 1", "EXIT"],
+     "an illegal JUMP word at a legal JUMP's target (reported at PC 2, the JUMP whose target it is)"),
+    (["MOV", "JUMP -1, 1", "JUMP -2, 0", "EXIT"],
+     "case 9's shape: PC 2 has IMM1 = 0, so no body holds PC 1"),
+    (["MOV", "JUMP -1, 1", "JUMP -2, 1", "EXIT"],
+     "the same with IMM1 = 1: PC 2's body (PC 0 to 1) holds PC 1"),
+]
 
 
 if __name__ == "__main__":
