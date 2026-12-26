@@ -132,8 +132,10 @@ Rules of the translation:
   for the same program, MAC's SRC2 = 1 included, so the translated kernel is
   also a VER-1 stimulus. ANEMOS's own MAC words carry SRC2 = 0; both decoders
   ignore the field, so the rewrite changes no behaviour, only the word.
-- A kernel is not translated if it has an index value above 7, A = 1, a
-  reserved code, or an instruction illegal under [TOP-ISA-2] (a MAD whose
+- A kernel is not translated if it has an index value above 7 in an index
+  field its instruction uses (a bank operand's index field is written as 0
+  whatever it holds, so its value doesn't matter; **[bankside]**, #118),
+  A = 1, a reserved code, or an instruction illegal under [TOP-ISA-2] (a MAD whose
   SRC2 isn't SRF_A, [TOP-ISA-23]; a JUMP whose IMM0 is 0 or above its PC,
   [TOP-ISA-26]), or if it breaks [TOP-ISA-6] or [TOP-ISA-7]. Kernels that
   hit one of the control or ANEMOS-only differences below are not translated
@@ -141,7 +143,11 @@ Rules of the translation:
 - NOPs are inserted wherever [TOP-HAZ-3] (2 slots between a register write
   and a source read) or [TOP-HAZ-6] (3 slots between a bank store and a read
   of its column) needs them, and each JUMP's IMM0 is recomputed so that it
-  still targets the same instruction. The translated kernel must still fit in
+  still targets the same instruction: it lands on the first NOP inserted in
+  front of that instruction, if any, so those NOP slots are on every path
+  into it (**[bankside]**, #118). Each NOP has the slots that the first
+  break in front of its instruction is short, and every inserted slot is
+  needed (checked by the unit tests). The translated kernel must still fit in
   the CRF (32 entries) and keep [TOP-ISA-7] and [TOP-ISA-14]; otherwise it is
   not translated.
 - The host command stream for bankside is generated from the translated
@@ -159,7 +165,10 @@ Rules of the translation:
 
 A kernel that can't be translated is reported by name with the reason and
 skipped, never silently dropped. Exclusions are counted and reported with the
-results.
+results. The translator, the host streams, the exclusions report and the
+ANEMOS runner are in `env/` (`anemos_translate.py`, `anemos_stream.py`,
+`anemos_runner.py`; review page [anemos_translate.md](doc/anemos_translate.md)).
+Each ANEMOS run has a time limit (the NaN row below).
 
 **Intended differences.** Every row of the
 [differences table](../doc/programmers_guide.md#differences-from-anemos) of
@@ -193,7 +202,7 @@ a row is named in it where the handling depends on the measurement.
 | `err_illegal` and `busy`: no ANEMOS counterpart | [TOP-ISA-2], [TOP-IF-7] | not compared; checked by VER-1 and VER-13 |
 | Index values 8 to 31 | [programmer's guide](../doc/programmers_guide.md#anemoss-layout) | excluded (not translated) |
 | Register files on reset: ANEMOS clears them, bankside keeps them | [TOP-ARCH-5], [TOP-ARCH-9] | not compared: a kernel that reads an entry it never wrote breaks [TOP-ARCH-5]; the model reports it ([reference model](#reference-model)) and the kernel is excluded |
-| Write-through: ANEMOS's reads return the stored value | [TOP-HAZ-1] | translated: bankside's gap slots are inserted ([TOP-HAZ-3]); the comparison doesn't depend on cycles |
+| Write-through: ANEMOS's reads return the stored value | [TOP-HAZ-1] | translated: bankside's gap slots are inserted ([TOP-HAZ-3]); the comparison doesn't depend on cycles. Excluded **[bankside]** (#118): kernels in which, by the read and write cycles of [ANEMOS's timing, compared](../doc/theory_of_operation.md#anemoss-timing-compared), an instruction reads an entry in or before the cycle an older instruction's write to it lands (a read in the write's own cycle gets the old value, probe D21), or after a younger instruction's write to it has landed (for example a MAD with a bank operand reading its SRF_A addend 2 cycles after its command, when the next command's MOV writes that entry at 1). ANEMOS then reads another value than the translated kernel, which reads in program order. One case of each was run on ANEMOS with the exclusion off, and ANEMOS did what the table predicts (two MACs into one accumulator, one command apart: 2.0 for 3.0; [anemos_translate.md](doc/anemos_translate.md)) |
 | GRF_B read ports: ANEMOS ORs the MAC accumulator's index into port 1's | [TOP-ARCH-10] | excluded: kernels in which an instruction issued 1 or 2 ANEMOS commands after a MAC reads a GRF_B source at an index other than that MAC's DST#. The distance depends on the MAC: the reader is 1 command after a MAC with register sources, 2 after a MAC with a bank operand (probe D22); the window covers both, with no margin |
 | Other shared read ports: an operand read after its command's cycle shares its port with the next instruction's read, and both read the entry at the ORed index (#138) | [TOP-ARCH-10] | excluded: kernels in which an instruction reads a register file at another index than an earlier instruction's late read of the same file, at one of these distances: 1 command after an ADD, MUL, MAD or MAC with a bank operand, or after a MAD with register sources; 2 commands after a MAD with a bank operand (its SRF_A addend). SRF_M and SRF_A count as one file, since ANEMOS has one SRF read port. The port is not looked at: the spec's port model (SRC0 on port 1, SRC1 on port 2) is an assumption that fits every probe, so the rule that ignores it is the safe one (probe D26; read cycles in [ANEMOS's timing, compared](../doc/theory_of_operation.md#anemoss-timing-compared)) |
 | When writes land: ANEMOS writes at *c* + *L*, *L* from 0 to 3 by the kind of instruction ([table](../doc/theory_of_operation.md#anemoss-timing-compared)) | [TOP-PIPE-1] | excluded: kernels in which two instructions write the same register file in the same ANEMOS cycle, whatever the entries (ANEMOS merges them into one write with the index and the source select ORed: case H gives 0x0000, case I writes the wrong entry, [worked cases](../doc/theory_of_operation.md#worked-cases-all-writes-in-s5)), and kernels in which a younger instruction's write to an entry lands before an older one's (case H′). The window is up to 3 commands, with no margin. Only a MOV after a producer was measured (probe D23); two arithmetic writes meeting (for example a MAD, then an ADD to the same file one command later) are predicted by the same rule but weren't probed |
@@ -216,7 +225,11 @@ D22, D26 and D23, and follow from the read and write cycles of
 they have no margin, so the runner computes them from that table
 ([anemos_timing.py](../doc/examples/anemos_timing.py) is a small model of
 it that gives every measured probe value), for the one ANEMOS configuration
-the probes ran (its default `defs.h`). The window of the bank row is
+the probes ran (its default `defs.h`). The translator
+([env/anemos_translate.py](env/anemos_translate.py), #118) computes them
+from the table, at one command per cycle, with the reads-against-writes rows
+of the write-through row above; its unit tests check the windows against the
+probes' measured distances (D22, D23, D26). The window of the bank row is
 bankside's own distance, since ANEMOS's is unknown.
 
 ## FP16 units
