@@ -36,6 +36,7 @@ task then changes it to **pass** with the commit and the command.
 |---|---|
 | `test_isa.py`, `test_asm.py`, `test_asm_rules.py` (#113) | **pass** at `38608d8`: `.venv/bin/python -m pytest src/top/dv/unit --seed 1` ([review page](doc/asm.md)) |
 | `test_model_ops.py`, `test_model_fp.py`, `test_model_control.py`, `test_model_flags.py` (#114) | **pass**: `.venv/bin/python -m pytest src/top/dv/unit --seed 1` ([review page](doc/model.md)) |
+| `test_translate.py`, `test_anemos_runner.py` (#118) | **pass**: see the [review page](doc/anemos_translate.md) for the commit, the commands and the seeds; the parts that need the model are #119's (below) |
 | every other test below | planned |
 
 [VER-1]: README.md#three-independent-checks
@@ -86,7 +87,6 @@ src/top/dv/
     test_*.py             the tests below
   anemos/                 ANEMOS as an external dependency                            #112
     fetch_build.sh        fetches cnm_framework at the pinned commit, builds it
-    harness/              the C++ testbench that drives ANEMOS for the runner         #118
     probes/               the probes of the intended differences                     #116
     sim/                  the checkout and the build (git-ignored by src/**/sim/)
   tests/                  cocotb tests of the RTL (opendv), from M4
@@ -508,35 +508,44 @@ per slot ANEMOS executes other than a JUMP fetch, in execution order (a
   with the address ANEMOS used for the same instruction; inserted NOP slots
   get addresses drawn from the seed.
 
-**The runner** (`anemos_runner.py` and `anemos/harness/`) runs a kernel on
-the pinned ANEMOS build and returns its bank writes, in order, as (bank,
-row, column, data). Chosen [bankside]: a C++ testbench of DV's that links
-ANEMOS's own sources unchanged and drives one `imc_core` (the processing
-unit of one bank pair) with the ANEMOS stream, one command per cycle, with
-its own two-bank model fed from the kernel's data; the same way the spec's
-`anemos_ctrl.cpp` links ANEMOS's decoder. The other route weighed is
-ANEMOS's own flow (`inputs/assembly2sc.sh`: its assembler, Ramulator, then
-`pch_driver` reading a `.sci0` command file and writing one results line per
-WR command; read, not run), which needs Ramulator and drives a pseudo-channel
-of several units. #112 confirms the build; if `imc_core` can't be driven
-alone, #118 falls back to the `.sci0` flow and says so.
+**The runner** (`anemos_runner.py`) runs a kernel on the pinned ANEMOS
+build and returns its bank writes, in order, as (bank, row, column, data).
+#118 took the `.sci0` route: ANEMOS's own `pim-cores`, driven by a command
+file DV writes, with no Ramulator and no ANEMOS assembler. #112 found it
+drivable that way and #116 ran every probe on it; ANEMOS's default
+configuration has one unit per pseudo-channel, so it is one unit. A C++
+testbench of DV's around one `imc_core`, planned first, would only add
+DV's code between ANEMOS and the check. `pim-cores` has no bank, so the
+runner keeps one: a column read after a store gets the stored lanes, by
+running again with the stores of the previous run until the loads settle.
+Every run has a time limit; a time-out is a [VER-2] exclusion only with
+the model's verdict that a NaN reaches a MUL, a MAD or an SRF_A operand of
+an ADD (`nan_check`, an interface #119 wires to the model), and a failure
+otherwise. The runner also checks ANEMOS's decoder against the predicted
+run at every command.
 
 ### `test_translate.py` (#118, runs in CI)
 
 | Test | What it checks | IDs |
 |---|---|---|
+| `test_tr_layout` | the translator's ANEMOS field positions are the guide's layout table's, read from the text | [TOP-ISA-1] |
 | `test_tr_guide_words` | the guide's three worked translations, read from the text (0x92100C24 → 0x92100314, 0x41008C00 → 0x41001300, 0x10001807 unchanged) | [TOP-ISA-1] |
 | `test_tr_fields` | each row of the field table: OPCODE and operand codes copied, R moved from 15 to 12, indices ≤ 7 copied into the 3-bit fields, SRC1# of MOV and FILL 0, A copied; every other bit 0 | [TOP-ISA-1] |
 | `test_tr_bank_index` | the index of a bank operand written as 0, MAD's SRC1# copied | [TOP-ISA-9], [TOP-ISA-20] |
 | `test_tr_src2` | MAC's SRC2 set to 1, ADD's and MUL's to 0, MAD's copied (and SRF_A) | [TOP-ISA-1], [TOP-ISA-10], [TOP-ISA-23] |
 | `test_tr_control_imms` | NOP, JUMP and EXIT words copied, except NOP's IMM1 and EXIT's IMM0 and IMM1 written as 0, and JUMP's IMM0 recomputed | [TOP-ISA-25] |
 | `test_tr_assembler_form` | every translated word is the word the assembler writes for the same instruction | [TOP-ISA-1] |
-| `test_tr_exclusions` | one kernel per reason, each reported by name with its reason: an index above 7, A = 1, a reserved code, MAD SRC2 ≠ SRF_A, a JUMP with IMM0 = 0 or above its PC, [TOP-ISA-6], [TOP-ISA-7], `NOP 0`, JUMP IMM1 = 0, MAD with a bank src0 and src1 = GRF_B, FILL, over 32 words after NOP insertion, a GRF_B-port window, a [TOP-PIPE-1] window, a column read fewer than 4 commands after a store | [TOP-ISA-2], [TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-12], [TOP-ISA-13], [TOP-ISA-16], [TOP-ISA-19], [TOP-ISA-23], [TOP-ISA-26], [TOP-ARCH-10], [TOP-PIPE-1], [TOP-HAZ-6] |
+| `test_tr_exclusions` | one kernel per reason, each reported by name with its reason: an index above 7, A = 1, a reserved code, MAD SRC2 ≠ SRF_A, a JUMP with IMM0 = 0 or above its PC, [TOP-ISA-6], [TOP-ISA-7], `NOP 0`, JUMP IMM1 = 0, MAD with a bank src0 and src1 = GRF_B, FILL, over 32 words after NOP insertion, a GRF_B-port window, another shared port's window, both [TOP-PIPE-1] windows (two writes in one cycle, a younger write landing first), a read before an older write lands and after a younger one has (#118), a column read fewer than 4 commands after a store, a read of an entry nothing wrote, a run that doesn't reach EXIT. Not tested: EXIT with `loop_active` = 1, which a run from PC 0 can't reach without breaking [TOP-ISA-6] (the body before a JUMP runs before the JUMP), so [TOP-ISA-6] excludes it first; the check is there for kernels that do | [TOP-ISA-2], [TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-12], [TOP-ISA-13], [TOP-ISA-16], [TOP-ISA-19], [TOP-ISA-23], [TOP-ISA-26], [TOP-ARCH-5], [TOP-ARCH-10], [TOP-PIPE-1], [TOP-HAZ-1], [TOP-HAZ-6] |
+| `test_tr_exclusion_edges` | one command past each timing window and the bank window, the kernel is translated (the windows have no margin) | [TOP-ARCH-10], [TOP-PIPE-1], [TOP-HAZ-6] |
+| `test_tr_timing_probes` | the windows computed from the timing table at the probes' measured distances: D22 (1 command after a MAC with register sources, 2 after one with a bank operand), D23 (affected for *d* = 1 to *L* for each of the 7 producers), D26's three pairs | [TOP-ARCH-10], [TOP-PIPE-1] |
 | `test_tr_never_silent` | every kernel given is either translated or listed with a reason; the counts add up | – |
-| `test_tr_nop_insertion` | translated kernels pass the assembler's rule checks and make no rule-break report on the model; every inserted NOP slot is needed (one fewer breaks [TOP-HAZ-3] or [TOP-HAZ-6]) | [TOP-HAZ-3], [TOP-HAZ-6] |
+| `test_tr_report_counts` | the report counts each reason once per kernel, names every excluded kernel, and takes run-time exclusions (nan-timeout) | – |
+| `test_tr_nop_insertion` | translated kernels pass the assembler's rule checks and [TOP-HAZ-6] along their stream; every inserted NOP slot is needed (one fewer breaks [TOP-HAZ-3] or [TOP-HAZ-6]). No rule-break report on the model: #119, with the model | [TOP-HAZ-3], [TOP-HAZ-6] |
+| `test_tr_nop_cut_back` | a pad on a loop's back edge makes an earlier pad one slot too long; it is cut back | [TOP-HAZ-3] |
+| `test_tr_nop_insertion_bank` | [TOP-HAZ-6] across a loop's back edge, where ANEMOS's JUMP-fetch command makes 4 commands of bankside's 3 slots: one NOP slot, landed on by the JUMP | [TOP-HAZ-6], [TOP-ISA-4] |
 | `test_tr_jump_recompute` | each JUMP still targets the same instruction, keeps [TOP-ISA-14] and [TOP-ISA-7] | [TOP-ISA-14], [TOP-ISA-7] |
 | `test_tr_streams` | bankside's stream has one trigger per slot, ANEMOS's address for each instruction, none for a JUMP fetch; ANEMOS's has one command per cycle and one per JUMP fetch | [TOP-ISA-4], [TOP-ISA-12], [TOP-ARCH-6] |
-| `test_tr_preserves_meaning` | random translatable kernels: the cycle-level model on the translated kernel and its stream gives the same bank writes as `Model(inorder=True)` on the original instruction order | [TOP-HAZ-3], [TOP-HAZ-6], [TOP-PIPE-1] |
+| `test_tr_preserves_meaning` | random translatable kernels: bankside runs the same kernel instructions in the same order as ANEMOS (the assembler's walker against the probes' ANEMOS control model), each word as translated, with the same addresses. The model on both (the cycle-level model on the translated kernel and its stream against `Model(inorder=True)` on the original order): #119, once the cycle-level model (#115) is merged | [TOP-HAZ-3], [TOP-HAZ-6], [TOP-PIPE-1] |
 
 ### `test_anemos_runner.py` (#118, marker `anemos`, local only)
 
@@ -546,6 +555,11 @@ alone, #118 falls back to the `.sci0` flow and says so.
 | `test_runner_store` | a load and a store of known data: one bank write, at the store's command's address, with the data | – |
 | `test_runner_jump_commands` | the guide's `JUMP -1, 2` program takes 7 ANEMOS commands and 4 bankside slots | [TOP-ISA-4] |
 | `test_runner_nop_cycles` | `NOP 3` in ANEMOS lasts 3 commands at one command per cycle | [TOP-ISA-12] |
+| `test_runner_load_store` | a column loaded, doubled and stored three times by a loop: each pass reads what the previous one stored (the runner's bank) | [TOP-ARCH-6] |
+| `test_runner_timeout` | a NaN into a MUL: the run hits the time limit; an exclusion only with the model's NaN verdict, a failure otherwise or with no verdict | [TOP-FP-6] |
+| `test_runner_read_write_cycles` | with `early-read` and `late-read` switched off, ANEMOS gives what its timing table predicts, not program order: back-to-back MACs into one accumulator 2.0 (not 3.0; 3.0 one command further apart), a bank MAD's addend read after the next command's write 9.0 (not 2.0); so both are exclusions | [TOP-HAZ-1], [TOP-PIPE-1] |
+| `test_runner_catches_wrong_prediction` | a wrong predicted run is refused (the runner's own check can fail) | – |
+| `test_runner_layout` | the translator's ANEMOS field positions are the probes', which are checked against ANEMOS's headers | [TOP-ISA-1] |
 
 ## Masks and the comparison
 
@@ -702,8 +716,9 @@ Each is **[bankside]**, DV's own; the PR lists the options weighed.
     it means to.
 11. **A kernel carries one address per executed slot**; both command
     streams are built from it.
-12. **The runner drives `imc_core` from a C++ testbench of DV's**, linking
-    ANEMOS's sources unchanged; fallback ANEMOS's `.sci0` flow.
+12. **The runner drives ANEMOS's own `pim-cores` with a `.sci0` command
+    file of DV's** (#118; the plan's first choice was a C++ testbench
+    around one `imc_core`, with this as the fallback).
 
 ## Open points
 
@@ -712,5 +727,6 @@ Each is **[bankside]**, DV's own; the PR lists the options weighed.
 - **PyYAML in the opendv image**: checked by #113 with a throwaway cocotb
   test at opendv 0.1.6. The image has PyYAML 6.0.3 and NumPy 2.5.1, under
   Python 3.12.3.
-- **ANEMOS facts read, not run**: the RD/WR convention of its commands and
-  whether `imc_core` can be driven alone. #112 and #116 run them.
+- **ANEMOS facts read, not run**: the RD/WR convention of its commands was
+  run by #112 and #116 and is the runner's; whether `imc_core` can be
+  driven alone wasn't needed (decision 12).

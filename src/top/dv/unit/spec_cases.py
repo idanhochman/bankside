@@ -180,3 +180,43 @@ def stated_counts():
         if m:
             out[m.group(1)] = int(m.group(2))
     return out
+
+
+def anemos_layout():
+    """{field: (msb, lsb)} of the ANEMOS bits column of the guide's
+    "ANEMOS's layout" table (R and A both bit 15)."""
+    text = section(GUIDE, "### ANEMOS's layout")
+    out = {}
+    for line in text.splitlines():
+        m = re.match(r"\| (OPCODE|IMM0|IMM1|DST#?|SRC0#?|SRC1#?|SRC2|A \(AAM\)|R \(RELU\)) \| [^|]+ \| "
+                     r"(\d+)(?:–(\d+))? \|", line)
+        if m:
+            msb = int(m.group(2))
+            out[m.group(1).split(" ")[0]] = (msb, int(m.group(3)) if m.group(3) else msb)
+    if len(out) != 12:
+        raise ValueError(f"guide, ANEMOS's layout: read {len(out)} of 12 fields: {sorted(out)}")
+    return out
+
+
+def anemos_translations():
+    """(instruction, ANEMOS word, bankside word) of the guide's worked
+    translation table, under "ANEMOS's layout"."""
+    text = section(GUIDE, "### ANEMOS's layout")
+    out = []
+    for line in text.splitlines():
+        m = re.match(rf"\| `({_INSTR})` \| ({_WORD}) \| ({_WORD}) \|", line)
+        if m:
+            out.append((m.group(1), int(m.group(2), 16), int(m.group(3), 16)))
+    if len(out) < 3:
+        raise ValueError(f"guide, worked translation: {len(out)} rows")
+    return out
+
+
+def jump_loop_case():
+    """The guide's `JUMP -1, 2` worked case (the loop state, "### JUMP"),
+    PC prefixes stripped."""
+    text = section(GUIDE, "### JUMP")
+    m = re.search(r"\*\*Worked case\.\*\* The loop state through `JUMP -1, 2`.*?```\n(.*?)```", text, flags=re.S)
+    if not m:
+        raise ValueError("guide, JUMP: no 'Worked case. The loop state through `JUMP -1, 2`' listing")
+    return strip_pcs(m.group(1))
