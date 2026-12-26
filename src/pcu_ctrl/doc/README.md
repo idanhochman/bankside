@@ -27,7 +27,7 @@ carries out are those of the top spec:
 |---|---|---|
 | [TOP-ISA-3], [TOP-ISA-13], [TOP-ISA-28] | one loop state, its transitions on every JUMP | [CTRL-7], [CTRL-9] |
 | [TOP-ISA-4], [TOP-PIPE-3] | a JUMP occupies no slot: resolved in S1, its next instruction fetched in the same cycle | [CTRL-3], [CTRL-7], [CTRL-8] |
-| [TOP-ISA-5] | EXIT: PC ← 0, loop state cleared | [CTRL-9] |
+| [TOP-ISA-5], [TOP-ISA-31] | EXIT: PC ← 0, loop state cleared | [CTRL-9] |
 | [TOP-ISA-7], [TOP-ISA-27] | a JUMP reached from a JUMP waits one `NOP 1` slot | [CTRL-8], [CTRL-9] |
 | [TOP-ISA-8] | PC + 1, wrapping from 31 to 0 | [CTRL-9] |
 | [TOP-ISA-12] | `NOP n`: max(*n*, 1) slots, the PC held until the last | [CTRL-9] |
@@ -51,6 +51,7 @@ carries out are those of the top spec:
 [TOP-ISA-3]: ../../top/doc/programmers_guide.md#jump
 [TOP-ISA-4]: ../../top/doc/programmers_guide.md#jump
 [TOP-ISA-5]: ../../top/doc/programmers_guide.md#exit
+[TOP-ISA-31]: ../../top/doc/programmers_guide.md#exit
 [TOP-ISA-6]: ../../top/doc/programmers_guide.md#programming-rules
 [TOP-ISA-7]: ../../top/doc/programmers_guide.md#programming-rules
 [TOP-ISA-8]: ../../top/doc/programmers_guide.md#program-counter
@@ -302,7 +303,10 @@ to differ, the rule is right.
   | EXIT | 0 | cleared: `loop_active` ← 0, `loop_cnt` ← 0, also if *jres* | 0 (stays) | [TOP-ISA-5] |
   | OP | *p* + 1 | *loop′* if *jres* | 0 (stays) | [TOP-ISA-8] |
 
-  So EXIT's clear wins over a JUMP resolved in the same slot. With an
+  So EXIT's clear wins over a JUMP resolved in the same slot. An EXIT
+  that finds `loop_active` = 1, in that case or after a slot that left it
+  at 1, arises only after a CRF write in mid-kernel ([TOP-ISA-31]); the
+  top guide's cases G and H trace both. With an
   in-range JUMP, `loop_cnt` stays within 0 to 2046, and `nop_cnt` within 0
   to 254. ILL after a resolved JUMP keeps the JUMP's effect: the JUMP was
   legal, only the word it led to is not. [TOP-ISA-24] and [TOP-ISA-26]

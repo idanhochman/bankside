@@ -479,7 +479,136 @@ resolved with `loop_active` = 0, so there is no [TOP-ISA-6] report.
 ([TOP-ISA-3]) is cleared; it occupies one slot. Instructions already in the
 pipeline complete. The next triggering command starts again at CRF[0].
 **[ANEMOS]** (PC ← 0), **[bankside]** (clearing the loop state: ANEMOS's
-EXIT resets only the PC).
+EXIT resets only the PC). The clear also applies when a JUMP resolved in
+the same slot leads to the EXIT ([pcu_ctrl, CTRL-9](../../pcu_ctrl/doc/README.md#what-a-slot-does)).
+
+- **[TOP-ISA-31]** EXIT finds `loop_active` = 1 (counting the loop state
+  left by a JUMP resolved in its own slot) only if, since the last reset or
+  EXIT, a configuration write to the CRF took effect while the PC was not 0.
+  For the host, that is a CRF write between two triggers of one kernel,
+  after a slot that wasn't EXIT. Without such a write, the clear of
+  [TOP-ISA-5] changes nothing, and a run is the same with or without it.
+  **[bankside]** (it follows from [TOP-ISA-3], [TOP-ISA-8], [TOP-ISA-12],
+  [TOP-ISA-14], [TOP-ISA-24] and [TOP-ISA-26] to [TOP-ISA-28]; #155)
+
+**Why, without a CRF write.** Let *M* be the highest PC fetched since the
+last reset or EXIT (a fetch is the word at the PC, or the word a JUMP leads
+to in the same slot). The PC moves only to PC + 1, stays (a NOP's slots, the
+`NOP 1` of [TOP-ISA-27]), goes back to a JUMP's target, below the JUMP
+([TOP-ISA-14]; a JUMP outside it is a one-slot NOP, [TOP-ISA-26]), or goes
+to 0 (EXIT, or the wrap from 31, [TOP-ISA-8]). So:
+
+1. Every PC from 0 to *M* has been fetched since the run started, and none
+   of them holds EXIT, or the run would have ended there.
+2. While `loop_active` = 1, the word at *M* is a JUMP that keeps
+   [TOP-ISA-14], or *M* = 31. `loop_active` becomes 1 only when such a JUMP
+   at some PC *q* ≤ *M* is taken. If *q* < *M*, the PC has come back below
+   *M* after fetching it, and the only words that send the PC below their
+   own PC are a taken JUMP that keeps [TOP-ISA-14] and the wrap at 31.
+3. *M* grows only from the PC *M*, to *M* + 1. A word at *M* that isn't a
+   JUMP leaves the loop state alone, so by 2 `loop_active` is already 0. A
+   JUMP at *M* moves on to *M* + 1 only by falling through, which leaves
+   `loop_active` = 0 (rows 2 and 4 of [TOP-ISA-3]).
+4. By 1, an EXIT is fetched only at a new *M*, which by 3 is reached with
+   `loop_active` = 0. If *M* = 31, every word has been fetched and none is
+   EXIT, so no EXIT is reached.
+
+A CRF write while the PC isn't 0 breaks step 1: a word at or below *M* can
+become EXIT after it was fetched. A write while the PC is 0 doesn't. A write
+takes effect only with `busy` = 0 ([TOP-IF-8]), so with `loop_active` = 0
+and no NOP slots left ([TOP-IF-7]), and the unit's control state is then
+the one reset leaves: the run starts afresh. Reset itself clears the loop
+state ([TOP-IF-4]).
+
+[examples/exit_loop.py](examples/exit_loop.py)
+([output](examples/exit_loop.out)) checks this. Without CRF writes it
+follows each run until its state repeats, on #155's 579194 programs (1 to 5
+words of MOV, EXIT and `JUMP -a, b`, *a* = 0 to 3, *b* = 0 to 2, then EXIT)
+and on 30000 random 32-word CRFs that also hold illegal words, `NOP 0` to
+`NOP 3`, out-of-range JUMPs, held-over and nested JUMPs, and wrap from 31
+to 0. No EXIT finds `loop_active` = 1, and step 2 holds at every slot. With
+CRF writes between triggers it searches every 4-word CRF of MOV, EXIT and
+`JUMP -a, b` (*a* = 1 to 3) and every sequence of triggers and writes: with
+writes only while the PC is 0 no EXIT finds `loop_active` = 1, and with
+writes at any PC two triggers are enough (`MOV`, `JUMP -1, 1`; one trigger;
+CRF[0] ← EXIT; the next trigger takes the JUMP to the EXIT).
+
+**Worked cases.** Both start from the kernel below, loaded after reset. After
+its first two triggers the host waits until `busy` = 0 (from the 5th cycle
+after the last trigger, [TOP-IF-7]) and rewrites two CRF entries, which [TOP-IF-6] allows. After
+the last trigger of the first kernel it waits again and loads a second
+kernel, `MOV GRF_A[0], EVEN_BANK` / `JUMP -1, 2` / `EXIT`, whose MOV is
+meant to run 3 times. "Option 2" is EXIT setting only PC ← 0, as ANEMOS's
+does (option (2) of the table below, not chosen). Generated and checked by
+[exit_loop.py](examples/exit_loop.py).
+
+```
+PC 0  MOV GRF_A[0], EVEN_BANK
+PC 1  MOV GRF_B[0], ODD_BANK
+PC 2  MOV GRF_A[1], EVEN_BANK
+PC 3  EXIT
+```
+
+*Case G: EXIT inside the new loop's body.* The host writes CRF[1] ← EXIT
+and CRF[2] ← `JUMP -2, 1` while the PC is 2.
+
+| Step | Host | bankside: slot issued | bankside: loop state after | option 2: slot issued | option 2: loop state after |
+|---|---|---|---|---|---|
+| 1 | trigger | PC 0 MOV | active 0 | PC 0 MOV | active 0 |
+| 2 | trigger | PC 1 MOV | active 0 | PC 1 MOV | active 0 |
+| – | CRF[1] ← `EXIT` | takes effect | active 0 | takes effect | active 0 |
+| – | CRF[2] ← `JUMP -2, 1` | takes effect | active 0 | takes effect | active 0 |
+| 3 | trigger | PC 0 MOV (JUMP at PC 2 taken) | active 1, cnt 0 | PC 0 MOV (JUMP at PC 2 taken) | active 1, cnt 0 |
+| 4 | trigger | PC 1 EXIT | active 0 | PC 1 EXIT | active 1, cnt 0 |
+| – | CRF[0] ← `MOV GRF_A[0], EVEN_BANK` | takes effect | active 0 | ignored ([TOP-IF-8]): `busy` = 1 | active 1, cnt 0 |
+| – | CRF[1] ← `JUMP -1, 2` | takes effect | active 0 | ignored ([TOP-IF-8]): `busy` = 1 | active 1, cnt 0 |
+| – | CRF[2] ← `EXIT` | takes effect | active 0 | ignored ([TOP-IF-8]): `busy` = 1 | active 1, cnt 0 |
+| 5 | trigger | PC 0 MOV | active 0 | PC 0 MOV | active 1, cnt 0 |
+| 6 | trigger | PC 0 MOV (JUMP at PC 1 taken) | active 1, cnt 1 | PC 1 EXIT | active 1, cnt 0 |
+| 7 | trigger | PC 0 MOV (JUMP at PC 1 taken) | active 1, cnt 0 | PC 0 MOV | active 1, cnt 0 |
+| 8 | trigger | PC 2 EXIT (JUMP at PC 1 falls through) | active 0 | PC 1 EXIT | active 1, cnt 0 |
+
+*Case H: EXIT at the new JUMP's target.* The host writes CRF[0] ← EXIT and
+CRF[2] ← `JUMP -2, 1`; the JUMP resolved in slot 3 leads to the EXIT in the
+same slot, so the clear wins over the loop state that JUMP leaves
+([pcu_ctrl, CTRL-9](../../pcu_ctrl/doc/README.md#what-a-slot-does)).
+
+| Step | Host | bankside: slot issued | bankside: loop state after | option 2: slot issued | option 2: loop state after |
+|---|---|---|---|---|---|
+| 1 | trigger | PC 0 MOV | active 0 | PC 0 MOV | active 0 |
+| 2 | trigger | PC 1 MOV | active 0 | PC 1 MOV | active 0 |
+| – | CRF[0] ← `EXIT` | takes effect | active 0 | takes effect | active 0 |
+| – | CRF[2] ← `JUMP -2, 1` | takes effect | active 0 | takes effect | active 0 |
+| 3 | trigger | PC 0 EXIT (JUMP at PC 2 taken) | active 0 | PC 0 EXIT (JUMP at PC 2 taken) | active 1, cnt 0 |
+| – | CRF[0] ← `MOV GRF_A[0], EVEN_BANK` | takes effect | active 0 | ignored ([TOP-IF-8]): `busy` = 1 | active 1, cnt 0 |
+| – | CRF[1] ← `JUMP -1, 2` | takes effect | active 0 | ignored ([TOP-IF-8]): `busy` = 1 | active 1, cnt 0 |
+| – | CRF[2] ← `EXIT` | takes effect | active 0 | ignored ([TOP-IF-8]): `busy` = 1 | active 1, cnt 0 |
+| 4 | trigger | PC 0 MOV | active 0 | PC 0 EXIT | active 1, cnt 0 |
+| 5 | trigger | PC 0 MOV (JUMP at PC 1 taken) | active 1, cnt 1 | PC 0 EXIT | active 1, cnt 0 |
+| 6 | trigger | PC 0 MOV (JUMP at PC 1 taken) | active 1, cnt 0 | PC 0 EXIT | active 1, cnt 0 |
+| 7 | trigger | PC 2 EXIT (JUMP at PC 1 falls through) | active 0 | PC 0 EXIT | active 1, cnt 0 |
+
+With the clear, the first kernel ends with the loop state clear, `busy`
+falls 4 cycles after its last trigger, the second kernel loads, and its
+MOV runs 3 times. Under option 2 the first kernel's EXIT leaves
+`loop_active` = 1, so `busy` stays 1 ([TOP-IF-7], term 3) and every
+configuration write is ignored until reset ([TOP-IF-8]). The host can't
+load the second kernel, and each further trigger runs the stale CRF.
+
+ANEMOS, the same host sequence on its own decoder, PC unit and CRF (cases G
+and H of [examples/anemos_ctrl.cpp](examples/anemos_ctrl.cpp),
+[output](examples/anemos_ctrl.out)): its EXIT leaves `jmp_act_reg` = 1 and
+`jmp_cnt_reg` = 0. It has no `busy` and applies host writes at any time, so
+the second kernel loads, but its JUMP finds the stale state, takes it as its
+last iteration and falls through: the MOV runs once, not 3 times.
+
+How it was chosen (#155):
+
+| Option | Cases G and H | Verdict |
+|---|---|---|
+| (1) Keep [TOP-ISA-5] and note that its clear can't be observed | – | Rejected: the clear is observable, through a CRF write in mid-kernel |
+| (2) Drop the clear: EXIT sets only PC ← 0, as in ANEMOS | the unit stays busy after EXIT and refuses configuration until reset; the second kernel never loads | Rejected. ANEMOS breaks ties where the papers are silent, as they are here, so this was weighed first. But ANEMOS has no `busy`, and under bankside's [TOP-IF-7] and [TOP-IF-8] its EXIT would leave a unit that has finished its kernel locked until reset. ANEMOS itself gives the wrong loop count for the next kernel. It would also change `pcu_ctrl`'s CTRL-9, its merged RTL and the reference model |
+| (3) Keep [TOP-ISA-5] as it is (chosen) | the first kernel ends clean; the second loads and runs as written | Chosen, **[bankside]**: the clear makes EXIT end a kernel whatever the host did between its triggers, and `pcu_ctrl`'s merged RTL already does it (CTRL-9). [TOP-ISA-31] records when it matters |
 
 ### MOV
 
@@ -908,7 +1037,7 @@ read and write cycles, in the theory of operation's
 | JUMP with IMM0 = 0 or > PC | [TOP-ISA-26] | illegal: one-slot NOP, `err_illegal` | IMM0 = 0: jumps to itself, IMM1 + 1 commands; IMM0 > PC: PC wraps modulo 256 into `NOP 0` words, then PC 0 |
 | JUMP at a JUMP's target or after a JUMP | [TOP-ISA-27] | one `NOP 1` slot, then the JUMP | no extra slot (every JUMP takes one) |
 | Nested loops | [TOP-ISA-28] | one loop state | the same |
-| EXIT | [TOP-ISA-5] | clears the loop state | PC ← 0 only |
+| EXIT | [TOP-ISA-5], [TOP-ISA-31] | clears the loop state | PC ← 0 only. Seen only after a CRF write in mid-kernel ([TOP-ISA-31]); then the next kernel's first JUMP runs under the stale loop state (cases G and H of [EXIT](#exit)) |
 | Illegal words | [TOP-ISA-2], [TOP-ISA-24] | one-slot NOP, `err_illegal` | no check, no flag; a reserved opcode is a no-op, an illegal operand combination may partly execute |
 | MAD's SRC2 other than SRF_A | [TOP-ISA-23] | illegal | GRF_A, GRF_B: used as the addend, indexed by SRC1#; a bank code: adds +0, so the MAD gives the product alone (probe D13) |
 | MAC's SRC2 as assembled | [TOP-ISA-1] | GRF_B (1); the hardware ignores it | GRF_A (0); its decoder ignores it too, so the words differ only in bits 18–16 |
