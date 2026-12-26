@@ -529,6 +529,7 @@ run at every command.
 | `test_tr_never_silent` | every kernel given is either translated or listed with a reason; the counts add up | – |
 | `test_tr_report_counts` | the report counts each reason once per kernel, names every excluded kernel, and takes run-time exclusions (nan-timeout) | – |
 | `test_tr_nop_insertion` | translated kernels pass the assembler's rule checks and [TOP-HAZ-6] along their stream; every inserted NOP slot is needed (one fewer breaks [TOP-HAZ-3] or [TOP-HAZ-6]). No rule-break report on the model: #119, with the model | [TOP-HAZ-3], [TOP-HAZ-6] |
+| `test_tr_nop_cut_back` | a pad on a loop's back edge makes an earlier pad one slot too long; it is cut back | [TOP-HAZ-3] |
 | `test_tr_nop_insertion_bank` | [TOP-HAZ-6] across a loop's back edge, where ANEMOS's JUMP-fetch command makes 4 commands of bankside's 3 slots: one NOP slot, landed on by the JUMP | [TOP-HAZ-6], [TOP-ISA-4] |
 | `test_tr_jump_recompute` | each JUMP still targets the same instruction, keeps [TOP-ISA-14] and [TOP-ISA-7] | [TOP-ISA-14], [TOP-ISA-7] |
 | `test_tr_streams` | bankside's stream has one trigger per slot, ANEMOS's address for each instruction, none for a JUMP fetch; ANEMOS's has one command per cycle and one per JUMP fetch | [TOP-ISA-4], [TOP-ISA-12], [TOP-ARCH-6] |

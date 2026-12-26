@@ -507,16 +507,28 @@ def bankside_violation(words: list[int], orig: list, addrs: list):
 def insert_nops(base: list[int], addrs: list):
     """NOPs wherever [TOP-HAZ-3] or [TOP-HAZ-6] needs them: repeatedly, the
     first break along bankside's run gets the slots it is short, in front of
-    its reader. The unit tests check that every inserted slot is needed
-    (test_tr_nop_insertion). Returns (words, orig, pads)."""
+    its reader. A later pad can make an earlier one too long (a pad on a
+    loop's back edge also lengthens the first pass), so each pad is then cut
+    back while the program still keeps both rules: every inserted slot is
+    needed. Returns (words, orig, pads)."""
     pads = [0] * len(base)
     for _ in range(100 * len(base) + 100):
         words, orig = _build(base, pads)
         v = bankside_violation(words, orig, addrs)
         if v is None:
-            return words, orig, pads
+            break
         pads[v[0]] += v[1]
-    raise RuntimeError("NOP insertion didn't converge")
+    else:
+        raise RuntimeError("NOP insertion didn't converge")
+    for i in range(len(pads)):
+        while pads[i]:
+            pads[i] -= 1
+            words, orig = _build(base, pads)
+            if bankside_violation(words, orig, addrs) is not None:
+                pads[i] += 1
+                break
+    words, orig = _build(base, pads)
+    return words, orig, pads
 
 
 def translate(kernel: Kernel, rng: random.Random | None = None) -> Translation:

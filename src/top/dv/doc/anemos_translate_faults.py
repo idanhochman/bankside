@@ -44,6 +44,8 @@ FAULTS = {
     # --- NOP insertion and JUMPs ---
     "jump_on_word": ("anemos_translate", "pos[i] - start[t])", "pos[i] - pos[t])",
                      "a JUMP lands on its target word, past the NOP inserted in front of it"),
+    "no_cut_back": ("anemos_translate", "    for i in range(len(pads)):\n        while pads[i]:",
+                    "    for i in range(0):\n        while pads[i]:", "inserted NOPs not cut back"),
     "haz3_two": ("anemos_translate", 'if role != "acc" and (fl, ix) in last and s.n - last[(fl, ix)][0] < 3:',
                  'if role != "acc" and (fl, ix) in last and s.n - last[(fl, ix)][0] < 2:',
                  "[TOP-HAZ-3] distance 2, not 3"),

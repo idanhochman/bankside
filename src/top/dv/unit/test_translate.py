@@ -343,6 +343,21 @@ def test_tr_nop_insertion(rng):
     assert padded >= 10, f"only {padded} pads in 60 kernels: the test is too weak"
 
 
+def test_tr_nop_cut_back():
+    """A pad on a loop's back edge also lengthens the first pass, so a pad
+    put in earlier becomes one slot too long and is cut back. Here word 2
+    reads GRF_A[0] 2 slots after word 0 (first break: a slot in front of
+    word 2); then word 1 reads GRF_A[1] 2 slots after word 3 across the back
+    edge (a slot in front of word 1), which also puts word 0 and word 2 3
+    slots apart: the slot in front of word 2 goes."""
+    lines = ["MOV GRF_A[0], GRF_A[3]", "MOV GRF_A[2], GRF_A[1]", "MOV GRF_A[4], GRF_A[0]",
+             "MOV GRF_A[1], GRF_A[5]", "JUMP -4, 1", "EXIT"]
+    tr = at.translate(kernel("cut-back", lines), random.Random(1))
+    assert tr.ok, [str(r) for r in tr.reasons]
+    assert tr.pads == [0, 1, 0, 0, 0, 0]
+    assert _rules_ok(tr.words, ast.bankside_stream(tr).triggers)
+
+
 def test_tr_nop_insertion_bank():
     """[TOP-HAZ-6] across a loop's back edge: ANEMOS spends a command on the
     JUMP fetch, so the store and the next pass's read of its column are 4

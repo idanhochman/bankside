@@ -145,9 +145,10 @@ Rules of the translation:
   of its column) needs them, and each JUMP's IMM0 is recomputed so that it
   still targets the same instruction: it lands on the first NOP inserted in
   front of that instruction, if any, so those NOP slots are on every path
-  into it (**[bankside]**, #118). Each NOP has the slots that the first
-  break in front of its instruction is short, and every inserted slot is
-  needed (checked by the unit tests). The translated kernel must still fit in
+  into it (**[bankside]**, #118). The first break along the run gets the
+  slots it is short; then each inserted NOP is cut back while the kernel
+  still keeps both rules (a pad on a loop's back edge can make an earlier
+  one too long), so every inserted slot is needed. The translated kernel must still fit in
   the CRF (32 entries) and keep [TOP-ISA-7] and [TOP-ISA-14]; otherwise it is
   not translated.
 - The host command stream for bankside is generated from the translated
