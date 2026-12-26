@@ -89,7 +89,7 @@ def main():
                 "PC 3's offset points at the JUMP at PC 1, but its IMM1 = 0",
                 spec_cases.jump_rules_case())
     m = "MOV GRF_A[0], EVEN_BANK"
-    print("| Program (one word per PC) | Findings | Why |")
+    print("| Program (one word per PC; `MOV` is `MOV GRF_A[0], EVEN_BANK`) | Findings | Why |")
     print("|---|---|---|")
     for words, why in JUMP_TEXT_CASES:
         src = "\n".join(m if w == "MOV" else w for w in words) + "\n"
