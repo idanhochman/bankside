@@ -912,7 +912,11 @@ state defined again:
 6. [TOP-IF-6]: the host writes register files only while `busy` = 0 and
    `trig_valid` = 0.
 7. [TOP-IF-13]: the host holds `rst_n` = 0 for at least one cycle before
-   its first trigger or configuration write after power-up.
+   its first slot or configuration write after power-up. A trigger in a
+   cycle with `rst_n` = 0 is not a slot ([TOP-IF-1]), so a trigger in the
+   first reset cycle doesn't break the rule; a configuration write in it
+   does. Which actions break it: [TOP-IF-13], item 5, and the worked
+   hosts after it ([interfaces.md](interfaces.md#timing)).
 
 ### JUMP rules: the text and the run
 
