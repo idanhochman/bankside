@@ -283,6 +283,7 @@ All are **[bankside]**, DV's own; the PR lists the options weighed.
 
 ## Requirements
 
-Each test's IDs are in the table in section 2. The unit testplan's
-[Requirement coverage](../unit_testplan.md#requirement-coverage) maps every
-top-level ID to its tests.
+Each test's IDs are in the table in section 2. The system testplan's
+[testplan.yaml](../testplan.yaml) maps every top-level ID to its tests
+(#120; see the unit testplan's
+[Requirement coverage](../unit_testplan.md#requirement-coverage)).

@@ -490,8 +490,8 @@ distances. The PR's text was read only for this check; no test uses it.
 
 ## Requirements
 
-The unit tests check the DV code's side of these rules, as the
-[unit testplan](../unit_testplan.md#requirement-coverage) maps them:
+The unit tests check the DV code's side of these rules, as
+[testplan.yaml](../testplan.yaml) maps them:
 [TOP-FP-5], [TOP-FP-6], [TOP-FP-8], [TOP-ISA-11], [TOP-ISA-29],
 [TOP-ISA-30]; and, with the model now in `test_translate.py`, [TOP-HAZ-3],
 [TOP-HAZ-6] and [TOP-PIPE-1]. [VER-2] itself, the model against ANEMOS on

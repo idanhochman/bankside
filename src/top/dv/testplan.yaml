@@ -1,0 +1,913 @@
+# The system testplan, machine-readable. Owner: DV (#120).
+#
+# Every requirement ID the top spec defines (**[TOP-...]** in src/top/doc/*.md)
+# has one entry under `requirements`, with:
+#   rule        a short name for the rule (the spec is the authority)
+#   checked_by  the VER items of README.md that check it, with what they check
+#   written     tests that exist today:
+#                 unit/<file>::<function>   a pytest test in src/top/dv/unit/
+#                                           (the DV code's side: the assembler,
+#                                           the reference model, the translator,
+#                                           the masks, the ANEMOS runner)
+#                 <target>:<test>           a cocotb test, as opendv names it
+#   planned     cocotb tests of the RTL still to be written, by name; each is
+#               described once under `planned_tests`, with its milestone
+#   uncovered   what part of the rule no test checks, and why. Required when
+#               the entry has no test at all, and then it is the whole rule
+#   note        anything else a reader needs
+#
+# check_testplan.py checks it: every spec ID has an entry and no other ID
+# does; each entry has a test (written or planned) or an uncovered reason;
+# every written test exists (pytest functions are read from the files,
+# cocotb tests from each target's opendv.yaml and test modules); no planned
+# test exists yet (it would be written); the unit tests listed per ID are
+# exactly those whose row in unit_testplan.md names that ID. It also writes
+# the README's coverage table from this file (--write) and fails when that
+# table is stale.
+#
+# Run from the repo root: .venv/bin/python src/top/dv/check_testplan.py
+
+# The RTL tests of top still to be written (opendv target `top`, one cocotb
+# module each in src/top/dv/tests/). M4 brings the core up with directed tests
+# against the model; M5 adds the kernels, the random programs and ANEMOS on
+# the RTL (pm/milestones.md). Every one of them also compares the RTL with
+# the reference model (VER-1).
+planned_tests:
+  top:test_structure:        {milestone: M4, ver: [VER-16], what: "the instances of [TOP-HIER-1] by name through the cocotb handle, the 32 lane instances included"}
+  top:test_mov:              {milestone: M4, ver: [VER-11], what: "MOV in every row of its table with R = 0 and 1, GRF → SRF lane 0, MOV(RELU) into a GRF, a bank and an SRF"}
+  top:test_fill:             {milestone: M4, ver: [VER-11], what: "FILL, the four bank pairs, R = 0 and 1"}
+  top:test_copy_bits:        {milestone: M4, ver: [VER-11], what: "every NaN pattern through each MOV and FILL path, bit for bit"}
+  top:test_add_mul:          {milestone: M4, ver: [VER-11], what: "ADD and MUL with each source kind in each position, against NumPy per lane"}
+  top:test_mac_mad:          {milestone: M4, ver: [VER-11], what: "MAC and MAD with each source kind, MAC into several GRF_B entries, MAD's addend index"}
+  top:test_srf_broadcast:    {milestone: M4, ver: [VER-11], what: "every SRF source of ADD, MUL, MAD, MAC and MOV into a GRF"}
+  top:test_legal_combinations: {milestone: M4, ver: [VER-5], what: "every legal (opcode, DST, SRC0, SRC1) combination, R on and off for MOV, as coverage bins"}
+  top:test_fp_classes:       {milestone: M4, ver: [VER-9], what: "the FP16 operand and result classes per arithmetic instruction"}
+  top:test_hazards:          {milestone: M4, ver: [VER-6], what: "register distances 1 to 4 with each producer, the accumulator bypass, back-to-back MACs, the three GRF_B ports, bank distances 4 and 5"}
+  top:test_control:          {milestone: M4, ver: [VER-7], what: "NOP, JUMP (the loop-state table, IMM1 = 0, 1, large; both ends of [TOP-ISA-14]), EXIT, the PC wrap, one entry per slot"}
+  top:test_illegal:          {milestone: M4, ver: [VER-8], what: "every illegal class and its one-slot outcome, and the negative cases"}
+  top:test_ignored_fields:   {milestone: M4, ver: [VER-12], what: "random values in every ignored field give the assembled word's result"}
+  top:test_broken_rules:     {milestone: M4, ver: [VER-10], what: "each programming rule broken on purpose: the assertion fires on the violating slot only, the defined outcome, the count across a reset (cases J, K, L, L′)"}
+  top:test_busy:             {milestone: M4, ver: [VER-13], what: "`busy` in every cycle against the model; cases P to T"}
+  top:test_err_illegal:      {milestone: M4, ver: [VER-13], what: "`err_illegal` timing, sticky, cleared by reset"}
+  top:test_reset:            {milestone: M4, ver: [VER-14], what: "reset with entries in flight, inside a loop and a NOP; triggers in reset cycles (case D)"}
+  top:test_cfg:              {milestone: M4, ver: [VER-14], what: "configuration writes, every select and index; ignored writes, the c + 2, c + 4, c + 5 case"}
+  top:test_dbg:              {milestone: M4, ver: [VER-14], what: "debug reads, every select and index; a read in the cycle of a write"}
+  top:test_bank_port:        {milestone: M4, ver: [VER-14], what: "`bank_rd_*` and `bank_wr_*` in every cycle against the model, reset cycles included"}
+  top:test_powerup:          {milestone: M4, ver: [VER-15], what: "the power-up values of every entry: not all 0, seed-dependent, stable until written and across a later reset"}
+  top:test_clock_edge:       {milestone: M4, ver: [VER-17], what: "every output sampled twice per cycle, equal from the cycle after the first reset"}
+  top:test_first_reset:      {milestone: M4, ver: [VER-17], what: "a late first reset, with and without a trigger in it; the checks from the cycle after it"}
+  top:test_kernels:          {milestone: M5, ver: [VER-3, VER-1], what: "GEMV, vector ADD and MUL, ReLU: bit-exact against unfused NumPy float16 and the model, and within an FP16 error bound of float64"}
+  top:test_random_programs:  {milestone: M5, ver: [VER-1, VER-5, VER-12], what: "constrained-random legal programs with random bubbles, resets and ignored fields, against the model, with the coverage bins"}
+  top:test_vs_anemos:        {milestone: M5, ver: [VER-2], what: "the RTL against ANEMOS on translated kernels, the intended differences masked or excluded"}
+
+requirements:
+  TOP-ARCH-1:
+    rule: "one bank pair, at most one bank per instruction"
+    checked_by: "VER-5, VER-8"
+    written:
+      - unit/test_isa.py::test_legality_exhaustive
+    planned:
+      - top:test_legal_combinations
+      - top:test_illegal
+  TOP-ARCH-2:
+    rule: "16 FP16 lanes"
+    checked_by: "VER-1, VER-11"
+    written:
+      - unit/test_model_ops.py::test_lane_numbering
+    planned:
+      - top:test_mov
+      - top:test_add_mul
+      - top:test_random_programs
+  TOP-ARCH-3:
+    rule: "DRAM core clock, one instruction per cycle"
+    checked_by: "VER-6 (issuing every cycle)"
+    written:
+      - unit/test_model_cycle.py::test_random_inorder
+    planned:
+      - top:test_hazards
+    uncovered: "the 300 MHz target: a PPA result (syn), not a simulation one"
+  TOP-ARCH-4:
+    rule: "one write port per register file"
+    checked_by: "VER-10 ([TOP-IF-6] assertion), VER-14 (a configuration write never meets an S5 write)"
+    written:
+      - unit/test_model_cycle.py::test_timing_one_instruction
+      - unit/test_model_ports.py::test_cfg_writes
+      - unit/test_model_ports.py::test_cfg_ignored
+    planned:
+      - top:test_broken_rules
+      - top:test_cfg
+  TOP-ARCH-5:
+    rule: "register files not reset"
+    checked_by: "VER-14, VER-15"
+    written:
+      - unit/test_model_cycle.py::test_reset_in_flight
+      - unit/test_model_cycle.py::test_first_reset
+      - unit/test_model_flags.py::test_written_flags
+      - unit/test_translate.py::test_tr_exclusions
+    planned:
+      - top:test_reset
+      - top:test_powerup
+  TOP-ARCH-6:
+    rule: "bank address from the trigger"
+    checked_by: "VER-14"
+    written:
+      - unit/test_anemos_runner.py::test_runner_load_store
+      - unit/test_model_ports.py::test_bank_ports
+      - unit/test_translate.py::test_tr_streams
+    planned:
+      - top:test_bank_port
+  TOP-ARCH-7:
+    rule: "at most one bank operand"
+    checked_by: "VER-5, VER-8"
+    written:
+      - unit/test_asm.py::test_asm_errors
+      - unit/test_isa.py::test_legal_counts
+      - unit/test_isa.py::test_legality_exhaustive
+    planned:
+      - top:test_legal_combinations
+      - top:test_illegal
+  TOP-ARCH-8:
+    rule: "bank writes in S5, to the store's own trigger"
+    checked_by: "VER-14"
+    written:
+      - unit/test_model_cycle.py::test_timing_one_instruction
+      - unit/test_model_ports.py::test_bank_ports
+    planned:
+      - top:test_bank_port
+  TOP-ARCH-9:
+    rule: "power-up value of an entry never written"
+    checked_by: "VER-15; the model's written flags ([reference model](#reference-model))"
+    written:
+      - unit/test_model_cycle.py::test_first_reset
+      - unit/test_model_flags.py::test_written_flags
+    planned:
+      - top:test_powerup
+  TOP-ARCH-10:
+    rule: "read ports: GRF_B 3, the others 1 or 2"
+    checked_by: "VER-6 (three GRF_B reads in one cycle), VER-7 (the CRF's 2: a zero-slot JUMP reads the JUMP and the word it leads to in one cycle)"
+    written:
+      - unit/test_model_control.py::test_control_jump_table
+      - unit/test_model_ports.py::test_three_grfb_ports
+      - unit/test_translate.py::test_tr_exclusions
+      - unit/test_translate.py::test_tr_exclusion_edges
+      - unit/test_translate.py::test_tr_timing_probes
+    planned:
+      - top:test_hazards
+      - top:test_control
+  TOP-ARCH-11:
+    rule: "every register on the rising edge of `clk`; \"end of cycle *t*\" is that edge"
+    checked_by: "VER-17 (outputs equal at both samples of a cycle), VER-13, VER-14 and VER-6 (each update in the cycle after its edge)"
+    written:
+      - unit/test_model_hazards.py::test_hazard_cases
+    planned:
+      - top:test_clock_edge
+      - top:test_busy
+      - top:test_cfg
+      - top:test_hazards
+    uncovered: "a falling-edge register that changes no port's value or latency: no port shows it at top, so it is left to the unit testplans of the modules that cite the rule (M4)"
+  TOP-PIPE-1:
+    rule: "five stages, every write in S5, in program order"
+    checked_by: "VER-1, VER-6"
+    written:
+      - unit/test_anemos_runner.py::test_runner_read_write_cycles
+      - unit/test_model_cycle.py::test_timing_one_instruction
+      - unit/test_model_cycle.py::test_random_inorder
+      - unit/test_translate.py::test_tr_exclusions
+      - unit/test_translate.py::test_tr_exclusion_edges
+      - unit/test_translate.py::test_tr_timing_probes
+      - unit/test_translate.py::test_tr_preserves_meaning
+    planned:
+      - top:test_hazards
+      - top:test_random_programs
+  TOP-PIPE-2:
+    rule: "bubbles without triggers"
+    checked_by: "VER-6, random bubbles in [Stimulus](#stimulus)"
+    written:
+      - unit/test_model_cycle.py::test_every_slot_entry
+      - unit/test_model_cycle.py::test_random_inorder
+    planned:
+      - top:test_hazards
+      - top:test_random_programs
+  TOP-PIPE-3:
+    rule: "NOP and JUMP slots"
+    checked_by: "VER-7"
+    written:
+      - unit/test_model_control.py::test_control_nop
+    planned:
+      - top:test_control
+  TOP-PIPE-4:
+    rule: "every slot is one pipeline entry"
+    checked_by: "VER-7, VER-13 (cases P to T; S shows that a slot which writes nothing still counts)"
+    written:
+      - unit/test_model_cycle.py::test_every_slot_entry
+      - unit/test_model_cycle.py::test_busy_cases
+      - unit/test_model_cycle.py::test_reset_in_flight
+    planned:
+      - top:test_control
+      - top:test_busy
+  TOP-HAZ-1:
+    rule: "write-through"
+    checked_by: "VER-6 (distance 3), VER-14 (debug read in the cycle of a write)"
+    written:
+      - unit/test_anemos_runner.py::test_runner_read_write_cycles
+      - unit/test_model_hazards.py::test_hazard_cases
+      - unit/test_model_hazards.py::test_hazard_sweep
+      - unit/test_model_ports.py::test_dbg_reads
+      - unit/test_translate.py::test_tr_exclusions
+    planned:
+      - top:test_hazards
+      - top:test_dbg
+  TOP-HAZ-2:
+    rule: "accumulator bypass"
+    checked_by: "VER-6"
+    written:
+      - unit/test_model_hazards.py::test_hazard_cases
+      - unit/test_model_hazards.py::test_hazard_sweep
+    planned:
+      - top:test_hazards
+  TOP-HAZ-3:
+    rule: "2 slots between producer and consumer"
+    checked_by: "VER-10 (also counted across a reset: cases J, K)"
+    written:
+      - unit/test_asm_rules.py::test_rule_haz3_distance
+      - unit/test_asm_rules.py::test_rule_haz3_paths
+      - unit/test_asm_rules.py::test_rule_waivers
+      - unit/test_model_cycle.py::test_random_inorder
+      - unit/test_model_cycle.py::test_rule_reports
+      - unit/test_model_hazards.py::test_hazard_cases
+      - unit/test_model_hazards.py::test_hazard_sweep
+      - unit/test_model_hazards.py::test_haz5_broken
+      - unit/test_model_hazards.py::test_hazard_reset_cases
+      - unit/test_model_hazards.py::test_hazard_reset_count
+      - unit/test_translate.py::test_tr_nop_insertion
+      - unit/test_translate.py::test_tr_nop_cut_back
+      - unit/test_translate.py::test_tr_preserves_meaning
+    planned:
+      - top:test_broken_rules
+  TOP-HAZ-4:
+    rule: "MAC accumulator exempt"
+    checked_by: "VER-6"
+    written:
+      - unit/test_asm_rules.py::test_rule_haz4_exempt
+      - unit/test_model_hazards.py::test_hazard_cases
+      - unit/test_model_hazards.py::test_hazard_sweep
+      - unit/test_model_ops.py::test_mac
+    planned:
+      - top:test_hazards
+  TOP-HAZ-5:
+    rule: "outcome when [TOP-HAZ-3] is broken"
+    checked_by: "VER-10 (cases B, C)"
+    written:
+      - unit/test_model_hazards.py::test_haz5_broken
+      - unit/test_model_hazards.py::test_hazard_reset_count
+    planned:
+      - top:test_broken_rules
+  TOP-HAZ-6:
+    rule: "3 slots between bank store and read"
+    checked_by: "VER-6 (distances 4, 5), VER-10 (also counted across a reset: cases L, L′)"
+    written:
+      - unit/test_model_cycle.py::test_random_inorder
+      - unit/test_model_cycle.py::test_rule_reports
+      - unit/test_model_hazards.py::test_bank_hazard_cases
+      - unit/test_model_hazards.py::test_bank_hazards
+      - unit/test_model_hazards.py::test_hazard_reset_bank_cases
+      - unit/test_model_hazards.py::test_hazard_reset_count
+      - unit/test_translate.py::test_tr_exclusions
+      - unit/test_translate.py::test_tr_exclusion_edges
+      - unit/test_translate.py::test_tr_nop_insertion
+      - unit/test_translate.py::test_tr_nop_insertion_bank
+      - unit/test_translate.py::test_tr_preserves_meaning
+    planned:
+      - top:test_hazards
+      - top:test_broken_rules
+    note: "The assembler doesn't check it: it depends on the bank addresses, which only the stream has."
+  TOP-HAZ-7:
+    rule: "outcome when [TOP-HAZ-6] is broken"
+    checked_by: "VER-10 (cases F, G)"
+    written:
+      - unit/test_model_hazards.py::test_bank_hazard_cases
+      - unit/test_model_hazards.py::test_bank_hazards
+      - unit/test_model_hazards.py::test_hazard_reset_count
+    planned:
+      - top:test_broken_rules
+  TOP-FP-1:
+    rule: "IEEE 754 binary16"
+    checked_by: "VER-4, VER-9"
+    written:
+      - unit/test_model_fp.py::test_fp_classes
+      - fp16_mul:test_class_matrix
+      - fp16_add:test_class_matrix
+    planned:
+      - top:test_fp_classes
+  TOP-FP-2:
+    rule: "correctly rounded, RNE"
+    checked_by: "VER-4, VER-9"
+    written:
+      - unit/test_model_fp.py::test_fp_classes
+      - unit/test_model_ops.py::test_add
+      - unit/test_model_ops.py::test_mul
+      - fp16_mul:test_worked_cases
+      - fp16_mul:test_ties
+      - fp16_mul:test_sweep
+      - fp16_mul_wide:test_exponent_grid
+      - fp16_add:test_worked_cases
+      - fp16_add_wide:test_ties
+      - fp16_add:test_sweep
+      - fp16_add_wide:test_exponent_grid
+      - fp16_add_wide:test_double_rounding
+    planned:
+      - top:test_fp_classes
+  TOP-FP-3:
+    rule: "MAC and MAD unfused"
+    checked_by: "VER-3, VER-11"
+    written:
+      - unit/test_model_fp.py::test_unfused_witness
+      - unit/test_model_ops.py::test_mad
+      - unit/test_model_ops.py::test_mac
+      - unit/test_model_ops.py::test_guide_kernels
+    planned:
+      - top:test_mac_mad
+      - top:test_kernels
+  TOP-FP-4:
+    rule: "subnormals, overflow"
+    checked_by: "VER-4, VER-9"
+    written:
+      - unit/test_model_fp.py::test_fp_classes
+      - fp16_mul_wide:test_subnormals
+      - fp16_mul_wide:test_bounds
+      - fp16_add_wide:test_subnormals
+      - fp16_add_wide:test_bounds
+    planned:
+      - top:test_fp_classes
+  TOP-FP-5:
+    rule: "IEEE special cases"
+    checked_by: "VER-4, VER-9"
+    written:
+      - unit/test_masks.py::test_compare_nan_class
+      - unit/test_model_fp.py::test_fp_classes
+      - fp16_mul_wide:test_specials
+      - fp16_mul:test_class_matrix
+      - fp16_add_wide:test_specials
+      - fp16_add:test_class_matrix
+      - fp16_add:test_zero_sums
+    planned:
+      - top:test_fp_classes
+  TOP-FP-6:
+    rule: "canonical NaN 0x7E00"
+    checked_by: "VER-4 and VER-1 (bit-exact against 0x7E00), VER-9, VER-3; VER-2 compares NaNs as a class"
+    written:
+      - unit/test_anemos_runner.py::test_runner_timeout
+      - unit/test_masks.py::test_compare_nan_class
+      - unit/test_masks.py::test_nan_check
+      - unit/test_model_fp.py::test_nan_canonical
+      - unit/test_vs_anemos.py::test_anemos_nan
+      - fp16_mul_wide:test_nan_classes
+      - fp16_mul_wide:test_specials
+      - fp16_add_wide:test_nan_classes
+      - fp16_add_wide:test_specials
+    planned:
+      - top:test_fp_classes
+      - top:test_kernels
+      - top:test_random_programs
+      - top:test_vs_anemos
+  TOP-FP-7:
+    rule: "no exception flags"
+    uncovered: "there is no port to observe, so nothing to test in v1"
+  TOP-FP-8:
+    rule: "ReLU on the sign bit"
+    checked_by: "VER-5, VER-11, VER-3 (sign-bit NumPy reference), VER-2 (masked)"
+    written:
+      - unit/test_masks.py::test_mask_relu_input
+      - unit/test_model_fp.py::test_relu_exhaustive
+      - unit/test_model_ops.py::test_mov_relu_pairs
+      - unit/test_model_ops.py::test_guide_kernels
+      - unit/test_vs_anemos.py::test_anemos_masked
+    planned:
+      - top:test_legal_combinations
+      - top:test_mov
+      - top:test_kernels
+      - top:test_vs_anemos
+  TOP-FP-9:
+    rule: "MOV and FILL copy lane bits, NaNs included"
+    checked_by: "VER-11"
+    written:
+      - unit/test_model_fp.py::test_copy_bits_exhaustive
+      - unit/test_model_ops.py::test_mov_pairs
+    planned:
+      - top:test_copy_bits
+  TOP-ISA-1:
+    rule: "unused bits ignored; the assembler writes 0, and GRF_B in MAC's SRC2"
+    checked_by: "VER-12"
+    written:
+      - unit/test_anemos_runner.py::test_runner_layout
+      - unit/test_asm.py::test_asm_guide_syntax
+      - unit/test_asm.py::test_asm_guide_words
+      - unit/test_asm.py::test_asm_zero_fill
+      - unit/test_asm.py::test_asm_mac_src2
+      - unit/test_asm.py::test_asm_roundtrip
+      - unit/test_asm.py::test_asm_raw_and_fields
+      - unit/test_isa.py::test_isa_formats
+      - unit/test_isa.py::test_control_ignored_fields
+      - unit/test_model_control.py::test_ignored_fields
+      - unit/test_translate.py::test_tr_layout
+      - unit/test_translate.py::test_tr_guide_words
+      - unit/test_translate.py::test_tr_fields
+      - unit/test_translate.py::test_tr_src2
+      - unit/test_translate.py::test_tr_assembler_form
+    planned:
+      - top:test_ignored_fields
+  TOP-ISA-2:
+    rule: "illegal instructions"
+    checked_by: "VER-8, VER-13"
+    written:
+      - unit/test_asm.py::test_asm_guide_words
+      - unit/test_asm.py::test_asm_errors
+      - unit/test_isa.py::test_isa_codes
+      - unit/test_isa.py::test_legality_exhaustive
+      - unit/test_model_control.py::test_illegal_classes
+      - unit/test_translate.py::test_tr_exclusions
+    planned:
+      - top:test_illegal
+      - top:test_err_illegal
+  TOP-ISA-3:
+    rule: "loop state"
+    checked_by: "VER-7, VER-13"
+    written:
+      - unit/test_model_control.py::test_control_jump_table
+      - unit/test_model_ops.py::test_guide_kernels
+    planned:
+      - top:test_control
+      - top:test_busy
+  TOP-ISA-4:
+    rule: "JUMP takes no slot"
+    checked_by: "VER-7"
+    written:
+      - unit/test_anemos_runner.py::test_runner_jump_commands
+      - unit/test_asm_rules.py::test_rule_haz3_paths
+      - unit/test_model_control.py::test_control_jump_table
+      - unit/test_model_cycle.py::test_every_slot_entry
+      - unit/test_translate.py::test_tr_nop_insertion_bank
+      - unit/test_translate.py::test_tr_streams
+    planned:
+      - top:test_control
+  TOP-ISA-5:
+    rule: "EXIT"
+    checked_by: "VER-7"
+    written:
+      - unit/test_model_control.py::test_control_exit
+      - unit/test_model_cycle.py::test_exit_loop_cleared
+    planned:
+      - top:test_control
+  TOP-ISA-6:
+    rule: "one loop at a time"
+    checked_by: "VER-10"
+    written:
+      - unit/test_asm_rules.py::test_rule_jumps
+      - unit/test_asm_rules.py::test_rule_jump_text_rules
+      - unit/test_asm_rules.py::test_rule_jump_rules_model
+      - unit/test_asm_rules.py::test_rule_guide_programs
+      - unit/test_asm_rules.py::test_rule_waivers
+      - unit/test_model_control.py::test_control_jump_broken
+      - unit/test_model_cycle.py::test_rule_reports
+      - unit/test_translate.py::test_tr_exclusions
+    planned:
+      - top:test_broken_rules
+  TOP-ISA-7:
+    rule: "no JUMP at a JUMP's target or after a JUMP"
+    checked_by: "VER-10"
+    written:
+      - unit/test_asm_rules.py::test_rule_jumps
+      - unit/test_asm_rules.py::test_rule_jump_text_rules
+      - unit/test_asm_rules.py::test_rule_jump_rules_model
+      - unit/test_asm_rules.py::test_rule_guide_programs
+      - unit/test_asm_rules.py::test_rule_waivers
+      - unit/test_model_control.py::test_control_jump_broken
+      - unit/test_model_cycle.py::test_rule_reports
+      - unit/test_translate.py::test_tr_exclusions
+      - unit/test_translate.py::test_tr_jump_recompute
+    planned:
+      - top:test_broken_rules
+  TOP-ISA-8:
+    rule: "PC wrap"
+    checked_by: "VER-7"
+    written:
+      - unit/test_model_control.py::test_pc_wrap
+    planned:
+      - top:test_control
+  TOP-ISA-9:
+    rule: "bank operand index fields ignored"
+    checked_by: "VER-12"
+    written:
+      - unit/test_asm.py::test_asm_zero_fill
+      - unit/test_asm.py::test_asm_raw_and_fields
+      - unit/test_model_control.py::test_ignored_fields
+      - unit/test_translate.py::test_tr_bank_index
+    planned:
+      - top:test_ignored_fields
+  TOP-ISA-10:
+    rule: "only MAD uses SRC2"
+    checked_by: "VER-12, VER-8 (negative case)"
+    written:
+      - unit/test_asm.py::test_asm_zero_fill
+      - unit/test_asm.py::test_asm_mac_src2
+      - unit/test_asm.py::test_asm_raw_and_fields
+      - unit/test_isa.py::test_legality_exhaustive
+      - unit/test_model_control.py::test_ignored_fields
+      - unit/test_translate.py::test_tr_src2
+    planned:
+      - top:test_ignored_fields
+      - top:test_illegal
+  TOP-ISA-11:
+    rule: "SRF broadcast"
+    checked_by: "VER-11, VER-5"
+    written:
+      - unit/test_masks.py::test_mask_travels
+      - unit/test_model_ops.py::test_mov_pairs
+      - unit/test_model_ops.py::test_srf_broadcast
+    planned:
+      - top:test_srf_broadcast
+      - top:test_legal_combinations
+  TOP-ISA-12:
+    rule: "NOP slots, IMM0 = 0 as 1"
+    checked_by: "VER-7, VER-13"
+    written:
+      - unit/test_anemos_runner.py::test_runner_nop_cycles
+      - unit/test_asm_rules.py::test_rule_haz3_paths
+      - unit/test_model_control.py::test_control_nop
+      - unit/test_model_cycle.py::test_busy_cases
+      - unit/test_translate.py::test_tr_exclusions
+      - unit/test_translate.py::test_tr_streams
+    planned:
+      - top:test_control
+      - top:test_busy
+  TOP-ISA-13:
+    rule: "IMM1 = 0 never taken"
+    checked_by: "VER-7"
+    written:
+      - unit/test_asm_rules.py::test_rule_haz3_paths
+      - unit/test_asm_rules.py::test_rule_jump_text_rules
+      - unit/test_model_control.py::test_control_jump_table
+      - unit/test_translate.py::test_tr_exclusions
+    planned:
+      - top:test_control
+  TOP-ISA-14:
+    rule: "JUMP IMM0 between 1 and its PC"
+    checked_by: "VER-8, VER-10 (assertion), VER-7 (the two ends)"
+    written:
+      - unit/test_asm.py::test_asm_errors
+      - unit/test_asm_rules.py::test_rule_jumps
+      - unit/test_asm_rules.py::test_rule_jump_text_rules
+      - unit/test_asm_rules.py::test_rule_jump_rules_model
+      - unit/test_asm_rules.py::test_rule_guide_programs
+      - unit/test_asm_rules.py::test_rule_waivers
+      - unit/test_isa.py::test_jump_legality_by_pc
+      - unit/test_model_control.py::test_control_jump_table
+      - unit/test_model_control.py::test_control_jump_broken
+      - unit/test_model_control.py::test_illegal_classes
+      - unit/test_model_cycle.py::test_rule_reports
+      - unit/test_translate.py::test_tr_jump_recompute
+    planned:
+      - top:test_illegal
+      - top:test_broken_rules
+      - top:test_control
+  TOP-ISA-15:
+    rule: "MOV"
+    checked_by: "VER-11, VER-5"
+    written:
+      - unit/test_asm.py::test_asm_errors
+      - unit/test_model_ops.py::test_mov_pairs
+    planned:
+      - top:test_mov
+      - top:test_legal_combinations
+  TOP-ISA-16:
+    rule: "FILL"
+    checked_by: "VER-11, VER-12, VER-5"
+    written:
+      - unit/test_asm.py::test_asm_zero_fill
+      - unit/test_asm.py::test_asm_errors
+      - unit/test_model_control.py::test_ignored_fields
+      - unit/test_model_fp.py::test_copy_bits_exhaustive
+      - unit/test_model_ops.py::test_fill_pairs
+      - unit/test_translate.py::test_tr_exclusions
+    planned:
+      - top:test_fill
+      - top:test_ignored_fields
+      - top:test_legal_combinations
+  TOP-ISA-17:
+    rule: "ADD"
+    checked_by: "VER-11, VER-5"
+    written:
+      - unit/test_asm.py::test_asm_errors
+      - unit/test_model_ops.py::test_add
+    planned:
+      - top:test_add_mul
+      - top:test_legal_combinations
+  TOP-ISA-18:
+    rule: "MUL"
+    checked_by: "VER-11, VER-5"
+    written:
+      - unit/test_asm.py::test_asm_errors
+      - unit/test_model_ops.py::test_mul
+    planned:
+      - top:test_add_mul
+      - top:test_legal_combinations
+  TOP-ISA-19:
+    rule: "MAD"
+    checked_by: "VER-11, VER-5"
+    written:
+      - unit/test_model_ops.py::test_mad
+      - unit/test_translate.py::test_tr_exclusions
+    planned:
+      - top:test_mac_mad
+      - top:test_legal_combinations
+  TOP-ISA-20:
+    rule: "MAD addend index is SRC1#"
+    checked_by: "VER-11"
+    written:
+      - unit/test_asm.py::test_asm_mad_index
+      - unit/test_model_ops.py::test_mad
+      - unit/test_translate.py::test_tr_bank_index
+    planned:
+      - top:test_mac_mad
+  TOP-ISA-21:
+    rule: "MAC"
+    checked_by: "VER-11, VER-5"
+    written:
+      - unit/test_asm.py::test_asm_errors
+      - unit/test_model_ops.py::test_mac
+    planned:
+      - top:test_mac_mad
+      - top:test_legal_combinations
+  TOP-ISA-22:
+    rule: "MAC and MAD: the 16 source pairs of MUL"
+    checked_by: "VER-5 (same-file pair bins), VER-8"
+    written:
+      - unit/test_isa.py::test_legal_counts
+      - unit/test_model_ops.py::test_mad
+      - unit/test_model_ops.py::test_mac
+    planned:
+      - top:test_legal_combinations
+      - top:test_illegal
+  TOP-ISA-23:
+    rule: "MAD's SRC2 must be SRF_A"
+    checked_by: "VER-8"
+    written:
+      - unit/test_asm.py::test_asm_guide_words
+      - unit/test_asm.py::test_asm_errors
+      - unit/test_isa.py::test_legality_exhaustive
+      - unit/test_model_control.py::test_illegal_classes
+      - unit/test_translate.py::test_tr_src2
+      - unit/test_translate.py::test_tr_exclusions
+    planned:
+      - top:test_illegal
+  TOP-ISA-24:
+    rule: "an illegal instruction is a one-slot NOP; `err_illegal` timing"
+    checked_by: "VER-8, VER-13"
+    written:
+      - unit/test_model_control.py::test_illegal_classes
+      - unit/test_model_cycle.py::test_err_illegal_timing
+    planned:
+      - top:test_illegal
+      - top:test_err_illegal
+  TOP-ISA-25:
+    rule: "NOP, JUMP, EXIT: ignored IMM fields never illegal"
+    checked_by: "VER-12, VER-8 (negative case)"
+    written:
+      - unit/test_asm.py::test_asm_raw_and_fields
+      - unit/test_isa.py::test_control_ignored_fields
+      - unit/test_model_control.py::test_ignored_fields
+      - unit/test_translate.py::test_tr_control_imms
+    planned:
+      - top:test_ignored_fields
+      - top:test_illegal
+  TOP-ISA-26:
+    rule: "a JUMP with IMM0 out of range is illegal"
+    checked_by: "VER-8"
+    written:
+      - unit/test_isa.py::test_jump_legality_by_pc
+      - unit/test_model_control.py::test_control_jump_broken
+      - unit/test_model_control.py::test_illegal_classes
+      - unit/test_translate.py::test_tr_exclusions
+    planned:
+      - top:test_illegal
+  TOP-ISA-27:
+    rule: "a JUMP reached from a JUMP waits one `NOP 1` slot"
+    checked_by: "VER-10, VER-8 (held-over illegal JUMP), VER-13"
+    written:
+      - unit/test_model_control.py::test_control_jump_broken
+      - unit/test_model_cycle.py::test_every_slot_entry
+      - unit/test_model_cycle.py::test_err_illegal_timing
+    planned:
+      - top:test_broken_rules
+      - top:test_illegal
+      - top:test_err_illegal
+  TOP-ISA-28:
+    rule: "one loop state for every JUMP"
+    checked_by: "VER-10"
+    written:
+      - unit/test_model_control.py::test_control_jump_broken
+    planned:
+      - top:test_broken_rules
+  TOP-ISA-29:
+    rule: "lane numbering; GRF → SRF takes lane 0"
+    checked_by: "VER-11"
+    written:
+      - unit/test_masks.py::test_mask_relu_srf_bank
+      - unit/test_masks.py::test_mask_travels
+      - unit/test_model_ops.py::test_mov_pairs
+      - unit/test_model_ops.py::test_lane_numbering
+    planned:
+      - top:test_mov
+  TOP-ISA-30:
+    rule: "R applies on every MOV pair"
+    checked_by: "VER-11, VER-2 (masked)"
+    written:
+      - unit/test_masks.py::test_mask_relu_srf_bank
+      - unit/test_model_ops.py::test_mov_relu_pairs
+      - unit/test_vs_anemos.py::test_anemos_masked
+    planned:
+      - top:test_mov
+      - top:test_vs_anemos
+  TOP-IF-1:
+    rule: "one slot per `trig_valid` and `rst_n` = 1; a trigger in a reset cycle is ignored"
+    checked_by: "VER-7, VER-13, VER-14 (triggers in reset cycles), random resets in [Stimulus](#stimulus)"
+    written:
+      - unit/test_model_cycle.py::test_every_slot_entry
+      - unit/test_model_cycle.py::test_trigger_in_reset
+    planned:
+      - top:test_control
+      - top:test_busy
+      - top:test_reset
+      - top:test_random_programs
+  TOP-IF-2:
+    rule: "bank read timing; `bank_rd_en` = 0 in a reset cycle"
+    checked_by: "VER-14 (bank checks on in reset cycles)"
+    written:
+      - unit/test_model_cycle.py::test_trigger_in_reset
+      - unit/test_model_ports.py::test_bank_ports
+      - unit/test_model_ports.py::test_bank_model
+    planned:
+      - top:test_bank_port
+      - top:test_reset
+  TOP-IF-3:
+    rule: "bank write timing; write first on the same edge"
+    checked_by: "VER-14, VER-6 (bank distance 4)"
+    written:
+      - unit/test_model_cycle.py::test_reset_in_flight
+      - unit/test_model_hazards.py::test_bank_hazard_cases
+      - unit/test_model_hazards.py::test_bank_hazards
+      - unit/test_model_ports.py::test_bank_ports
+      - unit/test_model_ports.py::test_bank_model
+    planned:
+      - top:test_bank_port
+      - top:test_hazards
+  TOP-IF-4:
+    rule: "reset; it wins over every other update at its edge"
+    checked_by: "VER-14 (entries in flight, triggers in reset cycles), VER-13"
+    written:
+      - unit/test_model_cycle.py::test_busy_loop_and_stop
+      - unit/test_model_cycle.py::test_err_illegal_timing
+      - unit/test_model_cycle.py::test_reset_in_flight
+      - unit/test_model_cycle.py::test_trigger_in_reset
+      - unit/test_model_hazards.py::test_hazard_reset_cases
+      - unit/test_model_hazards.py::test_hazard_reset_bank_cases
+      - unit/test_model_hazards.py::test_hazard_reset_count
+    planned:
+      - top:test_reset
+      - top:test_busy
+      - top:test_err_illegal
+  TOP-IF-5:
+    rule: "configuration write timing"
+    checked_by: "VER-14"
+    written:
+      - unit/test_model_ports.py::test_cfg_writes
+    planned:
+      - top:test_cfg
+  TOP-IF-6:
+    rule: "host writes only while idle"
+    checked_by: "VER-10"
+    written:
+      - unit/test_model_cycle.py::test_busy_cases
+      - unit/test_model_cycle.py::test_rule_reports
+      - unit/test_model_cycle.py::test_exit_loop_cleared
+      - unit/test_model_ports.py::test_cfg_ignored
+    planned:
+      - top:test_broken_rules
+  TOP-IF-7:
+    rule: "`busy`"
+    checked_by: "VER-13"
+    written:
+      - unit/test_model_cycle.py::test_every_slot_entry
+      - unit/test_model_cycle.py::test_busy_cases
+      - unit/test_model_cycle.py::test_busy_loop_and_stop
+      - unit/test_model_cycle.py::test_busy_falling_edge
+      - unit/test_model_cycle.py::test_exit_loop_cleared
+    planned:
+      - top:test_busy
+  TOP-IF-8:
+    rule: "a configuration write that breaks [TOP-IF-6] is ignored"
+    checked_by: "VER-14"
+    written:
+      - unit/test_model_cycle.py::test_busy_cases
+      - unit/test_model_cycle.py::test_exit_loop_cleared
+      - unit/test_model_ports.py::test_cfg_ignored
+    planned:
+      - top:test_cfg
+  TOP-IF-9:
+    rule: "select codes"
+    checked_by: "VER-14"
+    written:
+      - unit/test_model_ports.py::test_cfg_writes
+      - unit/test_model_ports.py::test_dbg_reads
+    planned:
+      - top:test_cfg
+      - top:test_dbg
+  TOP-IF-10:
+    rule: "which configuration writes take effect"
+    checked_by: "VER-14"
+    written:
+      - unit/test_model_ports.py::test_cfg_writes
+    planned:
+      - top:test_cfg
+  TOP-IF-11:
+    rule: "what a debug read returns"
+    checked_by: "VER-14"
+    written:
+      - unit/test_model_ports.py::test_dbg_reads
+    planned:
+      - top:test_dbg
+  TOP-IF-12:
+    rule: "a debug read in the cycle of a write"
+    checked_by: "VER-14"
+    written:
+      - unit/test_model_ports.py::test_dbg_reads
+    planned:
+      - top:test_dbg
+  TOP-IF-13:
+    rule: "state and outputs undefined before the end of the first reset cycle; host resets first"
+    checked_by: "VER-17 (directed: late first reset, checks from the cycle after it, `bank_rd_en` from cycle 0), VER-13 and VER-14 (checks start after the first reset cycle; the bank model ignores `bank_wr_*` until then), VER-15 (power-up values read after it)"
+    written:
+      - unit/test_model_cycle.py::test_first_reset
+      - unit/test_model_cycle.py::test_rule_reports
+      - unit/test_model_ports.py::test_bank_model
+    planned:
+      - top:test_first_reset
+      - top:test_busy
+      - top:test_bank_port
+      - top:test_powerup
+    uncovered: "breaking the host rule (item 5): it has no defined outcome to check, and every test follows it"
+  TOP-HIER-1:
+    rule: "the v1 modules, instance names and prefixes"
+    checked_by: "VER-16 (instance names, the lane instances of [DP-16] included)"
+    planned:
+      - top:test_structure
+    uncovered: "the prefixes, by simulation: they are names in the docs"
+  TOP-HIER-2:
+    rule: "stage ownership: S1 in `pcu_ctrl`, S2 to S5 in `pcu_datapath`"
+    uncovered: "at top: no program sees which module holds a stage register; checked against [CTRL-4] and [CTRL-12] in the `pcu_ctrl` unit testplan and [DP-4] and [DP-5] in the `pcu_datapath` one (M4)"
+  TOP-HIER-3:
+    rule: "`fp16_mul` and `fp16_add`: one lane, combinational"
+    checked_by: "VER-4; for `fp16_mul`, [FMUL-3] and [FMUL-11] in its unit testplan (M2)"
+    written:
+      - fp16_mul:test_ports
+      - fp16_mul:test_no_state
+      - fp16_add:test_ports
+      - fp16_add:test_no_state
+    note: "For `fp16_mul` also [FMUL-3] and [FMUL-11] in its unit testplan (M2)."
+  TOP-HIER-4:
+    rule: "`pcu_regfile`: combinational, write-through, one write port, no reset"
+    checked_by: "VER-6, VER-14, VER-15 at top; every port of the module, [RF-1] to [RF-13], in the `pcu_regfile` unit testplan (M4)"
+    planned:
+      - top:test_hazards
+      - top:test_cfg
+      - top:test_powerup
+  TOP-HIER-5:
+    rule: "the accumulator bypass is `grf_b`'s write-through"
+    checked_by: "VER-6 checks the behaviour ([TOP-HAZ-2])"
+    planned:
+      - top:test_hazards
+    uncovered: "the way it is built, at top: no program tells it apart ([hierarchy](../doc/hierarchy.md#choices-weighed))"
+  TOP-HIER-6:
+    rule: "write-port select"
+    checked_by: "VER-14"
+    planned:
+      - top:test_cfg
+  TOP-HIER-7:
+    rule: "debug read select; tied off for synthesis"
+    checked_by: "VER-14"
+    planned:
+      - top:test_dbg
+    uncovered: "the tie-off, by simulation: it is a syn result"
+  TOP-HIER-8:
+    rule: "`busy` is the OR of `ctrl`'s and `dp`'s"
+    checked_by: "VER-13 at top; each term, [CTRL-13] and [DP-15], in the `pcu_ctrl` and `pcu_datapath` unit testplans (M4)"
+    planned:
+      - top:test_busy
+  TOP-HIER-9:
+    rule: "one shared SystemVerilog package"
+    uncovered: "a rule on where types live, with no behaviour to simulate; checked in design review"
+  TOP-HIER-10:
+    rule: "no wrapper: `top` is the unit"
+    checked_by: "VER-16"
+    planned:
+      - top:test_structure

@@ -1,19 +1,24 @@
 # Verification requirements
 
 Simulation runs on [opendv](https://github.com/idanhochman/opendv) (Verilator +
-cocotb). A machine-readable testplan, mapping each requirement ID in the spec to
-the tests that check it, will sit next to this file (M3). Until then,
-[Requirement coverage](#requirement-coverage) below maps every `[TOP-...]` ID
-of the spec to the VER items that check it, or says why it is uncovered.
+cocotb). The machine-readable testplan, [testplan.yaml](testplan.yaml), sits
+next to this file: it maps each `[TOP-...]` ID of the spec to its VER items
+and to the tests that check it, by name, each written or planned, or says
+why a part is uncovered. [Requirement coverage](#requirement-coverage) below
+is the same mapping as a table, written from that file.
 
 The `[VER-n]` IDs are DV's own. The `[TOP-...]` IDs are defined in the spec
 ([`src/top/doc/`](../doc/README.md)); this file only refers to them.
-[check_testplan.py](check_testplan.py) checks that the coverage table lists
-every ID the spec defines, and no other; that every VER item the spec or the
-table cites is defined here once; and that every relative link and anchor in
-this file resolves. Rerun it from the repo root after a spec or testplan
-change: `.venv/bin/python src/top/dv/check_testplan.py` (exits non-zero on a
-failure).
+[check_testplan.py](check_testplan.py) checks that testplan.yaml has an entry
+for every ID the spec defines, and no other; that each entry has a test or an
+uncovered reason; that every test it calls written exists in the code, and
+no test it calls planned does yet; that its unit tests agree with the
+[unit testplan](unit_testplan.md)'s rows; that the table below is the one
+written from it; that every VER item the spec, the yaml or this file cites is
+defined here once; and that every relative link and anchor in this file
+resolves. CI runs it on every PR. Rerun it from the repo root after a spec,
+testplan or test change: `.venv/bin/python src/top/dv/check_testplan.py`
+(exits non-zero on a failure; `--write` rewrites the table first).
 
 ## Three independent checks
 
@@ -27,6 +32,14 @@ don't depend on that reading.
   port. NaN results are compared bit for bit like any other value: [TOP-FP-6]
   fixes them to 0x7E00. The model is described under
   [Reference model](#reference-model).
+
+  Status: the reference model **exists and passes** its unit tests in M3:
+  the functional core (#114, [review page](doc/model.md)) and the cycle
+  level (#115, [review page](doc/model_cycle.md)), against NumPy written in
+  the tests and the spec's worked cases, at seed 1 in CI. The comparison
+  with the RTL is **not run**: there is no RTL for `top` yet. It starts with
+  the M4 directed tests and the M5 random programs (`planned` in
+  [testplan.yaml](testplan.yaml)).
 - **[VER-2] RTL vs ANEMOS** on the kernels both can run (non-AAM). Compared on
   the bank writes, as an ordered sequence of (bank, row, column, data), not
   cycle by cycle, since the translated kernel takes more slots. ANEMOS kernels
@@ -34,6 +47,15 @@ don't depend on that reading.
   [ANEMOS kernel translation](#anemos-kernel-translation-ver-2). The known,
   intended differences are listed there too; the comparison masks or excludes
   each of them.
+
+  Status: in M3 the reference model, not the RTL, is compared with ANEMOS
+  (#108). On the 45 directed kernels of #119 it **passes**: 31 kernels run
+  on both and agree on every bank write (70 writes, 102 masked lanes), and 14
+  are excluded, each by name with its reason (8 not translated, 6 that
+  ANEMOS doesn't finish with a NaN). The translator, the masks and the
+  comparison pass their unit tests in CI; the ANEMOS runs are local only,
+  since CI has no ANEMOS build ([review page](doc/vs_anemos.md), at
+  `f24ca00`). The RTL joins in M5 (`top:test_vs_anemos`, planned).
 - **[VER-3] Kernels vs plain maths.** Each kernel (GEMV, element-wise ADD/MUL,
   ReLU) is checked against NumPy in two ways:
   - bit-exact against a NumPy FP16 reference doing the same operations in the
@@ -595,8 +617,8 @@ Code coverage (line, branch, toggle) is collected through opendv as well.
   stub with a 32-bit register never written, read at 1 ns with no clock
   edge) read 0xd8c18446 with seed 1, 0xa4241329 with seed 2, and 0xd8c18446
   again with seed 1. So the value isn't 0, it changes with the seed, and it
-  repeats on a replay. The power-up test itself is still to be written (M3
-  and later), so VER-15 is not yet verified on bankside RTL.
+  repeats on a replay. The power-up test itself is still to be written
+  (`top:test_powerup`, M4), so VER-15 is not yet verified on bankside RTL.
 
 ## Structure
 
@@ -695,96 +717,116 @@ Code coverage (line, branch, toggle) is collected through opendv as well.
 
 ## Requirement coverage
 
-Every requirement ID in the spec, with the VER items that check it, or
-"uncovered" and why. VER-1 (bit-exact against the model) applies to every rule
-the model implements; it is listed only where it is the main check.
+Every requirement ID in the spec, with the VER items that check it, its
+tests, and what is uncovered and why. The source is
+[testplan.yaml](testplan.yaml), the machine-readable testplan: per ID, the
+tests by name, each **written** (it exists today) or **planned** (an RTL test
+of M4 or M5, described once in the file with its milestone), and an
+"uncovered" reason where no test checks a part of the rule.
+[check_testplan.py](check_testplan.py) checks that every written test exists,
+in the code (a pytest function in `unit/`, a cocotb test of an opendv
+target), and writes the table below from the file. VER-1 (bit-exact against
+the model) applies to every rule the model implements; it is listed only
+where it is the main check.
 
-| ID | Rule | Checked by |
-|---|---|---|
-| [TOP-ARCH-1] | one bank pair, at most one bank per instruction | VER-5, VER-8 |
-| [TOP-ARCH-2] | 16 FP16 lanes | VER-1, VER-11 |
-| [TOP-ARCH-3] | DRAM core clock, one instruction per cycle | VER-6 (issuing every cycle); the 300 MHz target is uncovered by simulation: it is a PPA result (syn) |
-| [TOP-ARCH-4] | one write port per register file | VER-10 ([TOP-IF-6] assertion), VER-14 (a configuration write never meets an S5 write) |
-| [TOP-ARCH-5] | register files not reset | VER-14, VER-15 |
-| [TOP-ARCH-6] | bank address from the trigger | VER-14 |
-| [TOP-ARCH-7] | at most one bank operand | VER-5, VER-8 |
-| [TOP-ARCH-8] | bank writes in S5, to the store's own trigger | VER-14 |
-| [TOP-ARCH-9] | power-up value of an entry never written | VER-15; the model's written flags ([reference model](#reference-model)) |
-| [TOP-ARCH-10] | read ports: GRF_B 3, the others 1 or 2 | VER-6 (three GRF_B reads in one cycle), VER-7 (the CRF's 2: a zero-slot JUMP reads the JUMP and the word it leads to in one cycle) |
-| [TOP-ARCH-11] | every register on the rising edge of `clk`; "end of cycle *t*" is that edge | VER-17 (outputs equal at both samples of a cycle), VER-13, VER-14 and VER-6 (each update in the cycle after its edge); a falling-edge register that changes no port's value or latency is uncovered at top: no port shows it, so it is left to the unit testplans of the modules that cite the rule (M4) |
-| [TOP-PIPE-1] | five stages, every write in S5, in program order | VER-1, VER-6 |
-| [TOP-PIPE-2] | bubbles without triggers | VER-6, random bubbles in [Stimulus](#stimulus) |
-| [TOP-PIPE-3] | NOP and JUMP slots | VER-7 |
-| [TOP-PIPE-4] | every slot is one pipeline entry | VER-7, VER-13 (cases P to T; S shows that a slot which writes nothing still counts) |
-| [TOP-HAZ-1] | write-through | VER-6 (distance 3), VER-14 (debug read in the cycle of a write) |
-| [TOP-HAZ-2] | accumulator bypass | VER-6 |
-| [TOP-HAZ-3] | 2 slots between producer and consumer | VER-10 (also counted across a reset: cases J, K) |
-| [TOP-HAZ-4] | MAC accumulator exempt | VER-6 |
-| [TOP-HAZ-5] | outcome when [TOP-HAZ-3] is broken | VER-10 (cases B, C) |
-| [TOP-HAZ-6] | 3 slots between bank store and read | VER-6 (distances 4, 5), VER-10 (also counted across a reset: cases L, L′) |
-| [TOP-HAZ-7] | outcome when [TOP-HAZ-6] is broken | VER-10 (cases F, G) |
-| [TOP-FP-1] | IEEE 754 binary16 | VER-4, VER-9 |
-| [TOP-FP-2] | correctly rounded, RNE | VER-4, VER-9 |
-| [TOP-FP-3] | MAC and MAD unfused | VER-3, VER-11 |
-| [TOP-FP-4] | subnormals, overflow | VER-4, VER-9 |
-| [TOP-FP-5] | IEEE special cases | VER-4, VER-9 |
-| [TOP-FP-6] | canonical NaN 0x7E00 | VER-4 and VER-1 (bit-exact against 0x7E00), VER-9, VER-3; VER-2 compares NaNs as a class |
-| [TOP-FP-7] | no exception flags | uncovered: there is no port to observe, so nothing to test in v1 |
-| [TOP-FP-8] | ReLU on the sign bit | VER-5, VER-11, VER-3 (sign-bit NumPy reference), VER-2 (masked) |
-| [TOP-FP-9] | MOV and FILL copy lane bits, NaNs included | VER-11 |
-| [TOP-ISA-1] | unused bits ignored; the assembler writes 0, and GRF_B in MAC's SRC2 | VER-12 |
-| [TOP-ISA-2] | illegal instructions | VER-8, VER-13 |
-| [TOP-ISA-3] | loop state | VER-7, VER-13 |
-| [TOP-ISA-4] | JUMP takes no slot | VER-7 |
-| [TOP-ISA-5] | EXIT | VER-7 |
-| [TOP-ISA-6] | one loop at a time | VER-10 |
-| [TOP-ISA-7] | no JUMP at a JUMP's target or after a JUMP | VER-10 |
-| [TOP-ISA-8] | PC wrap | VER-7 |
-| [TOP-ISA-9] | bank operand index fields ignored | VER-12 |
-| [TOP-ISA-10] | only MAD uses SRC2 | VER-12, VER-8 (negative case) |
-| [TOP-ISA-11] | SRF broadcast | VER-11, VER-5 |
-| [TOP-ISA-12] | NOP slots, IMM0 = 0 as 1 | VER-7, VER-13 |
-| [TOP-ISA-13] | IMM1 = 0 never taken | VER-7 |
-| [TOP-ISA-14] | JUMP IMM0 between 1 and its PC | VER-8, VER-10 (assertion), VER-7 (the two ends) |
-| [TOP-ISA-15] | MOV | VER-11, VER-5 |
-| [TOP-ISA-16] | FILL | VER-11, VER-12, VER-5 |
-| [TOP-ISA-17] | ADD | VER-11, VER-5 |
-| [TOP-ISA-18] | MUL | VER-11, VER-5 |
-| [TOP-ISA-19] | MAD | VER-11, VER-5 |
-| [TOP-ISA-20] | MAD addend index is SRC1# | VER-11 |
-| [TOP-ISA-21] | MAC | VER-11, VER-5 |
-| [TOP-ISA-22] | MAC and MAD: the 16 source pairs of MUL | VER-5 (same-file pair bins), VER-8 |
-| [TOP-ISA-23] | MAD's SRC2 must be SRF_A | VER-8 |
-| [TOP-ISA-24] | an illegal instruction is a one-slot NOP; `err_illegal` timing | VER-8, VER-13 |
-| [TOP-ISA-25] | NOP, JUMP, EXIT: ignored IMM fields never illegal | VER-12, VER-8 (negative case) |
-| [TOP-ISA-26] | a JUMP with IMM0 out of range is illegal | VER-8 |
-| [TOP-ISA-27] | a JUMP reached from a JUMP waits one `NOP 1` slot | VER-10, VER-8 (held-over illegal JUMP), VER-13 |
-| [TOP-ISA-28] | one loop state for every JUMP | VER-10 |
-| [TOP-ISA-29] | lane numbering; GRF → SRF takes lane 0 | VER-11 |
-| [TOP-ISA-30] | R applies on every MOV pair | VER-11, VER-2 (masked) |
-| [TOP-IF-1] | one slot per `trig_valid` and `rst_n` = 1; a trigger in a reset cycle is ignored | VER-7, VER-13, VER-14 (triggers in reset cycles), random resets in [Stimulus](#stimulus) |
-| [TOP-IF-2] | bank read timing; `bank_rd_en` = 0 in a reset cycle | VER-14 (bank checks on in reset cycles) |
-| [TOP-IF-3] | bank write timing; write first on the same edge | VER-14, VER-6 (bank distance 4) |
-| [TOP-IF-4] | reset; it wins over every other update at its edge | VER-14 (entries in flight, triggers in reset cycles), VER-13 |
-| [TOP-IF-5] | configuration write timing | VER-14 |
-| [TOP-IF-6] | host writes only while idle | VER-10 |
-| [TOP-IF-7] | `busy` | VER-13 |
-| [TOP-IF-8] | a configuration write that breaks [TOP-IF-6] is ignored | VER-14 |
-| [TOP-IF-9] | select codes | VER-14 |
-| [TOP-IF-10] | which configuration writes take effect | VER-14 |
-| [TOP-IF-11] | what a debug read returns | VER-14 |
-| [TOP-IF-12] | a debug read in the cycle of a write | VER-14 |
-| [TOP-IF-13] | state and outputs undefined before the end of the first reset cycle; host resets first | VER-17 (directed: late first reset, checks from the cycle after it, `bank_rd_en` from cycle 0), VER-13 and VER-14 (checks start after the first reset cycle; the bank model ignores `bank_wr_*` until then), VER-15 (power-up values read after it); breaking the host rule (item 5) is uncovered: it has no defined outcome to check, and every test follows it |
-| [TOP-HIER-1] | the v1 modules, instance names and prefixes | VER-16 (instance names, the lane instances of [DP-16] included); the prefixes are uncovered by simulation: they are names in the docs |
-| [TOP-HIER-2] | stage ownership: S1 in `pcu_ctrl`, S2 to S5 in `pcu_datapath` | uncovered at top: no program sees which module holds a stage register; checked against [CTRL-4] and [CTRL-12] in the `pcu_ctrl` unit testplan and [DP-4] and [DP-5] in the `pcu_datapath` one (M4) |
-| [TOP-HIER-3] | `fp16_mul` and `fp16_add`: one lane, combinational | VER-4; for `fp16_mul`, [FMUL-3] and [FMUL-11] in its unit testplan (M2) |
-| [TOP-HIER-4] | `pcu_regfile`: combinational, write-through, one write port, no reset | VER-6, VER-14, VER-15 at top; every port of the module, [RF-1] to [RF-13], in the `pcu_regfile` unit testplan (M4) |
-| [TOP-HIER-5] | the accumulator bypass is `grf_b`'s write-through | VER-6 checks the behaviour ([TOP-HAZ-2]); the way it is built is uncovered at top, since no program tells it apart ([hierarchy](../doc/hierarchy.md#choices-weighed)) |
-| [TOP-HIER-6] | write-port select | VER-14 |
-| [TOP-HIER-7] | debug read select; tied off for synthesis | VER-14; the tie-off is uncovered by simulation: it is a syn result |
-| [TOP-HIER-8] | `busy` is the OR of `ctrl`'s and `dp`'s | VER-13 at top; each term, [CTRL-13] and [DP-15], in the `pcu_ctrl` and `pcu_datapath` unit testplans (M4) |
-| [TOP-HIER-9] | one shared SystemVerilog package | uncovered: a rule on where types live, with no behaviour to simulate; checked in design review |
-| [TOP-HIER-10] | no wrapper: `top` is the unit | VER-16 |
+The "unit" tests are the plain pytest tests of the DV code in `unit/`: they
+check the assembler's, the reference model's, the translator's and the
+ANEMOS comparison's side of a rule, against NumPy, the spec's worked cases
+and ANEMOS (rows in the [unit testplan](unit_testplan.md)). "Local only"
+counts those that need the ANEMOS build and run outside CI. Written RTL tests
+so far are the M2 `fp16_mul` and `fp16_add` tests of VER-4. In M3 there is
+no RTL for `top`, so every RTL test of `top` is planned.
+
+<!-- Generated from testplan.yaml by check_testplan.py --write. Edit testplan.yaml, not this table. -->
+
+| ID | Rule | Checked by | Tests | Uncovered, notes |
+|---|---|---|---|---|
+| [TOP-ARCH-1] | one bank pair, at most one bank per instruction | VER-5, VER-8 | 1 unit; planned: `top:test_legal_combinations` (M4), `top:test_illegal` (M4) |  |
+| [TOP-ARCH-2] | 16 FP16 lanes | VER-1, VER-11 | 1 unit; planned: `top:test_mov` (M4), `top:test_add_mul` (M4), `top:test_random_programs` (M5) |  |
+| [TOP-ARCH-3] | DRAM core clock, one instruction per cycle | VER-6 (issuing every cycle) | 1 unit; planned: `top:test_hazards` (M4) | uncovered: the 300 MHz target: a PPA result (syn), not a simulation one |
+| [TOP-ARCH-4] | one write port per register file | VER-10 ([TOP-IF-6] assertion), VER-14 (a configuration write never meets an S5 write) | 3 unit; planned: `top:test_broken_rules` (M4), `top:test_cfg` (M4) |  |
+| [TOP-ARCH-5] | register files not reset | VER-14, VER-15 | 4 unit; planned: `top:test_reset` (M4), `top:test_powerup` (M4) |  |
+| [TOP-ARCH-6] | bank address from the trigger | VER-14 | 3 unit (1 local only); planned: `top:test_bank_port` (M4) |  |
+| [TOP-ARCH-7] | at most one bank operand | VER-5, VER-8 | 3 unit; planned: `top:test_legal_combinations` (M4), `top:test_illegal` (M4) |  |
+| [TOP-ARCH-8] | bank writes in S5, to the store's own trigger | VER-14 | 2 unit; planned: `top:test_bank_port` (M4) |  |
+| [TOP-ARCH-9] | power-up value of an entry never written | VER-15; the model's written flags ([reference model](#reference-model)) | 2 unit; planned: `top:test_powerup` (M4) |  |
+| [TOP-ARCH-10] | read ports: GRF_B 3, the others 1 or 2 | VER-6 (three GRF_B reads in one cycle), VER-7 (the CRF's 2: a zero-slot JUMP reads the JUMP and the word it leads to in one cycle) | 5 unit; planned: `top:test_hazards` (M4), `top:test_control` (M4) |  |
+| [TOP-ARCH-11] | every register on the rising edge of `clk`; "end of cycle *t*" is that edge | VER-17 (outputs equal at both samples of a cycle), VER-13, VER-14 and VER-6 (each update in the cycle after its edge) | 1 unit; planned: `top:test_clock_edge` (M4), `top:test_busy` (M4), `top:test_cfg` (M4), `top:test_hazards` (M4) | uncovered: a falling-edge register that changes no port's value or latency: no port shows it at top, so it is left to the unit testplans of the modules that cite the rule (M4) |
+| [TOP-PIPE-1] | five stages, every write in S5, in program order | VER-1, VER-6 | 7 unit (1 local only); planned: `top:test_hazards` (M4), `top:test_random_programs` (M5) |  |
+| [TOP-PIPE-2] | bubbles without triggers | VER-6, random bubbles in [Stimulus](#stimulus) | 2 unit; planned: `top:test_hazards` (M4), `top:test_random_programs` (M5) |  |
+| [TOP-PIPE-3] | NOP and JUMP slots | VER-7 | 1 unit; planned: `top:test_control` (M4) |  |
+| [TOP-PIPE-4] | every slot is one pipeline entry | VER-7, VER-13 (cases P to T; S shows that a slot which writes nothing still counts) | 3 unit; planned: `top:test_control` (M4), `top:test_busy` (M4) |  |
+| [TOP-HAZ-1] | write-through | VER-6 (distance 3), VER-14 (debug read in the cycle of a write) | 5 unit (1 local only); planned: `top:test_hazards` (M4), `top:test_dbg` (M4) |  |
+| [TOP-HAZ-2] | accumulator bypass | VER-6 | 2 unit; planned: `top:test_hazards` (M4) |  |
+| [TOP-HAZ-3] | 2 slots between producer and consumer | VER-10 (also counted across a reset: cases J, K) | 13 unit; planned: `top:test_broken_rules` (M4) |  |
+| [TOP-HAZ-4] | MAC accumulator exempt | VER-6 | 4 unit; planned: `top:test_hazards` (M4) |  |
+| [TOP-HAZ-5] | outcome when [TOP-HAZ-3] is broken | VER-10 (cases B, C) | 2 unit; planned: `top:test_broken_rules` (M4) |  |
+| [TOP-HAZ-6] | 3 slots between bank store and read | VER-6 (distances 4, 5), VER-10 (also counted across a reset: cases L, L′) | 11 unit; planned: `top:test_hazards` (M4), `top:test_broken_rules` (M4) | The assembler doesn't check it: it depends on the bank addresses, which only the stream has. |
+| [TOP-HAZ-7] | outcome when [TOP-HAZ-6] is broken | VER-10 (cases F, G) | 3 unit; planned: `top:test_broken_rules` (M4) |  |
+| [TOP-FP-1] | IEEE 754 binary16 | VER-4, VER-9 | 1 unit; written: `fp16_mul:test_class_matrix`, `fp16_add:test_class_matrix`; planned: `top:test_fp_classes` (M4) |  |
+| [TOP-FP-2] | correctly rounded, RNE | VER-4, VER-9 | 3 unit; written: `fp16_mul:test_worked_cases`, `fp16_mul:test_ties`, `fp16_mul:test_sweep`, `fp16_mul_wide:test_exponent_grid`, `fp16_add:test_worked_cases`, `fp16_add_wide:test_ties`, `fp16_add:test_sweep`, `fp16_add_wide:test_exponent_grid`, `fp16_add_wide:test_double_rounding`; planned: `top:test_fp_classes` (M4) |  |
+| [TOP-FP-3] | MAC and MAD unfused | VER-3, VER-11 | 4 unit; planned: `top:test_mac_mad` (M4), `top:test_kernels` (M5) |  |
+| [TOP-FP-4] | subnormals, overflow | VER-4, VER-9 | 1 unit; written: `fp16_mul_wide:test_subnormals`, `fp16_mul_wide:test_bounds`, `fp16_add_wide:test_subnormals`, `fp16_add_wide:test_bounds`; planned: `top:test_fp_classes` (M4) |  |
+| [TOP-FP-5] | IEEE special cases | VER-4, VER-9 | 2 unit; written: `fp16_mul_wide:test_specials`, `fp16_mul:test_class_matrix`, `fp16_add_wide:test_specials`, `fp16_add:test_class_matrix`, `fp16_add:test_zero_sums`; planned: `top:test_fp_classes` (M4) |  |
+| [TOP-FP-6] | canonical NaN 0x7E00 | VER-4 and VER-1 (bit-exact against 0x7E00), VER-9, VER-3; VER-2 compares NaNs as a class | 5 unit (2 local only); written: `fp16_mul_wide:test_nan_classes`, `fp16_mul_wide:test_specials`, `fp16_add_wide:test_nan_classes`, `fp16_add_wide:test_specials`; planned: `top:test_fp_classes` (M4), `top:test_kernels` (M5), `top:test_random_programs` (M5), `top:test_vs_anemos` (M5) |  |
+| [TOP-FP-7] | no exception flags | – | none | uncovered: there is no port to observe, so nothing to test in v1 |
+| [TOP-FP-8] | ReLU on the sign bit | VER-5, VER-11, VER-3 (sign-bit NumPy reference), VER-2 (masked) | 5 unit (1 local only); planned: `top:test_legal_combinations` (M4), `top:test_mov` (M4), `top:test_kernels` (M5), `top:test_vs_anemos` (M5) |  |
+| [TOP-FP-9] | MOV and FILL copy lane bits, NaNs included | VER-11 | 2 unit; planned: `top:test_copy_bits` (M4) |  |
+| [TOP-ISA-1] | unused bits ignored; the assembler writes 0, and GRF_B in MAC's SRC2 | VER-12 | 15 unit (1 local only); planned: `top:test_ignored_fields` (M4) |  |
+| [TOP-ISA-2] | illegal instructions | VER-8, VER-13 | 6 unit; planned: `top:test_illegal` (M4), `top:test_err_illegal` (M4) |  |
+| [TOP-ISA-3] | loop state | VER-7, VER-13 | 2 unit; planned: `top:test_control` (M4), `top:test_busy` (M4) |  |
+| [TOP-ISA-4] | JUMP takes no slot | VER-7 | 6 unit (1 local only); planned: `top:test_control` (M4) |  |
+| [TOP-ISA-5] | EXIT | VER-7 | 2 unit; planned: `top:test_control` (M4) |  |
+| [TOP-ISA-6] | one loop at a time | VER-10 | 8 unit; planned: `top:test_broken_rules` (M4) |  |
+| [TOP-ISA-7] | no JUMP at a JUMP's target or after a JUMP | VER-10 | 9 unit; planned: `top:test_broken_rules` (M4) |  |
+| [TOP-ISA-8] | PC wrap | VER-7 | 1 unit; planned: `top:test_control` (M4) |  |
+| [TOP-ISA-9] | bank operand index fields ignored | VER-12 | 4 unit; planned: `top:test_ignored_fields` (M4) |  |
+| [TOP-ISA-10] | only MAD uses SRC2 | VER-12, VER-8 (negative case) | 6 unit; planned: `top:test_ignored_fields` (M4), `top:test_illegal` (M4) |  |
+| [TOP-ISA-11] | SRF broadcast | VER-11, VER-5 | 3 unit; planned: `top:test_srf_broadcast` (M4), `top:test_legal_combinations` (M4) |  |
+| [TOP-ISA-12] | NOP slots, IMM0 = 0 as 1 | VER-7, VER-13 | 6 unit (1 local only); planned: `top:test_control` (M4), `top:test_busy` (M4) |  |
+| [TOP-ISA-13] | IMM1 = 0 never taken | VER-7 | 4 unit; planned: `top:test_control` (M4) |  |
+| [TOP-ISA-14] | JUMP IMM0 between 1 and its PC | VER-8, VER-10 (assertion), VER-7 (the two ends) | 12 unit; planned: `top:test_illegal` (M4), `top:test_broken_rules` (M4), `top:test_control` (M4) |  |
+| [TOP-ISA-15] | MOV | VER-11, VER-5 | 2 unit; planned: `top:test_mov` (M4), `top:test_legal_combinations` (M4) |  |
+| [TOP-ISA-16] | FILL | VER-11, VER-12, VER-5 | 6 unit; planned: `top:test_fill` (M4), `top:test_ignored_fields` (M4), `top:test_legal_combinations` (M4) |  |
+| [TOP-ISA-17] | ADD | VER-11, VER-5 | 2 unit; planned: `top:test_add_mul` (M4), `top:test_legal_combinations` (M4) |  |
+| [TOP-ISA-18] | MUL | VER-11, VER-5 | 2 unit; planned: `top:test_add_mul` (M4), `top:test_legal_combinations` (M4) |  |
+| [TOP-ISA-19] | MAD | VER-11, VER-5 | 2 unit; planned: `top:test_mac_mad` (M4), `top:test_legal_combinations` (M4) |  |
+| [TOP-ISA-20] | MAD addend index is SRC1# | VER-11 | 3 unit; planned: `top:test_mac_mad` (M4) |  |
+| [TOP-ISA-21] | MAC | VER-11, VER-5 | 2 unit; planned: `top:test_mac_mad` (M4), `top:test_legal_combinations` (M4) |  |
+| [TOP-ISA-22] | MAC and MAD: the 16 source pairs of MUL | VER-5 (same-file pair bins), VER-8 | 3 unit; planned: `top:test_legal_combinations` (M4), `top:test_illegal` (M4) |  |
+| [TOP-ISA-23] | MAD's SRC2 must be SRF_A | VER-8 | 6 unit; planned: `top:test_illegal` (M4) |  |
+| [TOP-ISA-24] | an illegal instruction is a one-slot NOP; `err_illegal` timing | VER-8, VER-13 | 2 unit; planned: `top:test_illegal` (M4), `top:test_err_illegal` (M4) |  |
+| [TOP-ISA-25] | NOP, JUMP, EXIT: ignored IMM fields never illegal | VER-12, VER-8 (negative case) | 4 unit; planned: `top:test_ignored_fields` (M4), `top:test_illegal` (M4) |  |
+| [TOP-ISA-26] | a JUMP with IMM0 out of range is illegal | VER-8 | 4 unit; planned: `top:test_illegal` (M4) |  |
+| [TOP-ISA-27] | a JUMP reached from a JUMP waits one `NOP 1` slot | VER-10, VER-8 (held-over illegal JUMP), VER-13 | 3 unit; planned: `top:test_broken_rules` (M4), `top:test_illegal` (M4), `top:test_err_illegal` (M4) |  |
+| [TOP-ISA-28] | one loop state for every JUMP | VER-10 | 1 unit; planned: `top:test_broken_rules` (M4) |  |
+| [TOP-ISA-29] | lane numbering; GRF → SRF takes lane 0 | VER-11 | 4 unit; planned: `top:test_mov` (M4) |  |
+| [TOP-ISA-30] | R applies on every MOV pair | VER-11, VER-2 (masked) | 3 unit (1 local only); planned: `top:test_mov` (M4), `top:test_vs_anemos` (M5) |  |
+| [TOP-IF-1] | one slot per `trig_valid` and `rst_n` = 1; a trigger in a reset cycle is ignored | VER-7, VER-13, VER-14 (triggers in reset cycles), random resets in [Stimulus](#stimulus) | 2 unit; planned: `top:test_control` (M4), `top:test_busy` (M4), `top:test_reset` (M4), `top:test_random_programs` (M5) |  |
+| [TOP-IF-2] | bank read timing; `bank_rd_en` = 0 in a reset cycle | VER-14 (bank checks on in reset cycles) | 3 unit; planned: `top:test_bank_port` (M4), `top:test_reset` (M4) |  |
+| [TOP-IF-3] | bank write timing; write first on the same edge | VER-14, VER-6 (bank distance 4) | 5 unit; planned: `top:test_bank_port` (M4), `top:test_hazards` (M4) |  |
+| [TOP-IF-4] | reset; it wins over every other update at its edge | VER-14 (entries in flight, triggers in reset cycles), VER-13 | 7 unit; planned: `top:test_reset` (M4), `top:test_busy` (M4), `top:test_err_illegal` (M4) |  |
+| [TOP-IF-5] | configuration write timing | VER-14 | 1 unit; planned: `top:test_cfg` (M4) |  |
+| [TOP-IF-6] | host writes only while idle | VER-10 | 4 unit; planned: `top:test_broken_rules` (M4) |  |
+| [TOP-IF-7] | `busy` | VER-13 | 5 unit; planned: `top:test_busy` (M4) |  |
+| [TOP-IF-8] | a configuration write that breaks [TOP-IF-6] is ignored | VER-14 | 3 unit; planned: `top:test_cfg` (M4) |  |
+| [TOP-IF-9] | select codes | VER-14 | 2 unit; planned: `top:test_cfg` (M4), `top:test_dbg` (M4) |  |
+| [TOP-IF-10] | which configuration writes take effect | VER-14 | 1 unit; planned: `top:test_cfg` (M4) |  |
+| [TOP-IF-11] | what a debug read returns | VER-14 | 1 unit; planned: `top:test_dbg` (M4) |  |
+| [TOP-IF-12] | a debug read in the cycle of a write | VER-14 | 1 unit; planned: `top:test_dbg` (M4) |  |
+| [TOP-IF-13] | state and outputs undefined before the end of the first reset cycle; host resets first | VER-17 (directed: late first reset, checks from the cycle after it, `bank_rd_en` from cycle 0), VER-13 and VER-14 (checks start after the first reset cycle; the bank model ignores `bank_wr_*` until then), VER-15 (power-up values read after it) | 3 unit; planned: `top:test_first_reset` (M4), `top:test_busy` (M4), `top:test_bank_port` (M4), `top:test_powerup` (M4) | uncovered: breaking the host rule (item 5): it has no defined outcome to check, and every test follows it |
+| [TOP-HIER-1] | the v1 modules, instance names and prefixes | VER-16 (instance names, the lane instances of [DP-16] included) | planned: `top:test_structure` (M4) | uncovered: the prefixes, by simulation: they are names in the docs |
+| [TOP-HIER-2] | stage ownership: S1 in `pcu_ctrl`, S2 to S5 in `pcu_datapath` | – | none | uncovered: at top: no program sees which module holds a stage register; checked against [CTRL-4] and [CTRL-12] in the `pcu_ctrl` unit testplan and [DP-4] and [DP-5] in the `pcu_datapath` one (M4) |
+| [TOP-HIER-3] | `fp16_mul` and `fp16_add`: one lane, combinational | VER-4; for `fp16_mul`, [FMUL-3] and [FMUL-11] in its unit testplan (M2) | written: `fp16_mul:test_ports`, `fp16_mul:test_no_state`, `fp16_add:test_ports`, `fp16_add:test_no_state` | For `fp16_mul` also [FMUL-3] and [FMUL-11] in its unit testplan (M2). |
+| [TOP-HIER-4] | `pcu_regfile`: combinational, write-through, one write port, no reset | VER-6, VER-14, VER-15 at top; every port of the module, [RF-1] to [RF-13], in the `pcu_regfile` unit testplan (M4) | planned: `top:test_hazards` (M4), `top:test_cfg` (M4), `top:test_powerup` (M4) |  |
+| [TOP-HIER-5] | the accumulator bypass is `grf_b`'s write-through | VER-6 checks the behaviour ([TOP-HAZ-2]) | planned: `top:test_hazards` (M4) | uncovered: the way it is built, at top: no program tells it apart ([hierarchy](../doc/hierarchy.md#choices-weighed)) |
+| [TOP-HIER-6] | write-port select | VER-14 | planned: `top:test_cfg` (M4) |  |
+| [TOP-HIER-7] | debug read select; tied off for synthesis | VER-14 | planned: `top:test_dbg` (M4) | uncovered: the tie-off, by simulation: it is a syn result |
+| [TOP-HIER-8] | `busy` is the OR of `ctrl`'s and `dp`'s | VER-13 at top; each term, [CTRL-13] and [DP-15], in the `pcu_ctrl` and `pcu_datapath` unit testplans (M4) | planned: `top:test_busy` (M4) |  |
+| [TOP-HIER-9] | one shared SystemVerilog package | – | none | uncovered: a rule on where types live, with no behaviour to simulate; checked in design review |
+| [TOP-HIER-10] | no wrapper: `top` is the unit | VER-16 | planned: `top:test_structure` (M4) |  |
+
+<!-- End of the generated table. -->
 
 Settled since the last revision: #27 (the zero-slot JUMP fetch and the CRF's
 read ports, settled by `pcu_ctrl`'s doc) left [TOP-ISA-27] as it was, so the
