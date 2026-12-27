@@ -293,7 +293,8 @@ Cycles are counted from the instruction's own command (0).
 
 ANEMOS's GRF_A and GRF_B have two read ports each, and one SRF port serves
 both SRF_M and SRF_A through a select (bankside: GRF_A 2, GRF_B 3, SRF_M and
-SRF_A one each). Two things follow from the table, and the probes show both:
+SRF_A one each). Three things follow from the table, and the probes and
+runs on ANEMOS show all three:
 
 - **A late read shares its port with a younger instruction's read.** A read
   at cycle 1 or 2 falls in the cycle of a later command, whose instruction
@@ -317,19 +318,65 @@ SRF_A one each). Two things follow from the table, and the probes show both:
   a bank load (select 5), it takes the load's column. When the younger
   instruction has the shorter latency and its write lands first, the two
   writes land out of order instead.
+- **A read sees the writes that landed before its cycle, in whatever order
+  they were issued.** ANEMOS's register files aren't write-through: a read
+  returns the entry as stored at the start of its cycle, so it sees every
+  write that landed in an earlier cycle and not one that lands in its own
+  cycle (probe D21, [TOP-HAZ-1]). With the read and write cycles of the
+  table, that gives a value other than program order in two ways:
+  - *Early read: an older write not yet landed.* An instruction that reads
+    an entry in or before the cycle an older instruction's write to it
+    lands gets the old value. Back-to-back MACs into one accumulator are
+    the case kernels meet: a MAC with a bank operand issued at command *c*
+    writes its accumulator at *c* + 3, and the same MAC at *c* + 1 reads it
+    at (*c* + 1) + 2 = *c* + 3, so the second MAC accumulates onto the
+    accumulator as it was before the first wrote it. One command more
+    between them and the second reads at *c* + 4, after the write. MACs
+    with register sources do the same a cycle earlier (read at 1, write
+    at 2). At the distances bankside
+    allows, which a translated kernel keeps, the pairs are: a MAC's
+    accumulator 1 command after a MAD or MAC, or after an ADD or MUL with a
+    bank operand, and 2 commands after a MAD or MAC with a bank operand,
+    when the MAC has register sources; 1 command after a MAD or MAC with a
+    bank operand when the MAC has one too; and a register read at the
+    reader's own command (a MOV from a register, a bank store, or an ADD,
+    MUL, MAD or MAC with register sources) 3 commands after a MAD or MAC
+    with a bank operand. bankside's accumulator bypass ([TOP-HAZ-2],
+    [TOP-HAZ-4]) and its gap of [TOP-HAZ-3] give the new value in all of
+    them.
+  - *Late read: a younger write already landed.* An operand read after its
+    command's cycle can come after the write of an instruction issued
+    later, when that instruction's latency is shorter. A read at 1 can't:
+    the next command's write lands at 1 at the earliest, in the read's own
+    cycle. A read at 2 can, against a MOV from a register (latency 0) on
+    the next command, which writes at 1. So the cases are MAD's SRF_A
+    addend and MAC's accumulator, in a MAD or MAC with a bank operand,
+    followed directly by a MOV into that entry: a MAD issued at *c* adds
+    the value the MOV at *c* + 1 wrote, not the one program order gives
+    it. In bankside a younger instruction always writes after an older one
+    has read, since every read is in S2 or S4 and every write in S5
+    ([TOP-PIPE-1]).
+
+  [examples/anemos_timing.py](examples/anemos_timing.py) (section 7)
+  derives both lists from the table, and #118 ran one case of each on
+  ANEMOS, with the values in the worked cases below.
 
 **Worked cases.** [examples/anemos_timing.py](examples/anemos_timing.py)
-turns the table and the two rules into a cycle model and runs it on the
+turns the table and the three rules into a cycle model and runs it on the
 probes' programs. It gives every value the probes measured: the 6 cells of
-D22, the 3 pairs of D26, the 3 cases of D15 and the 28 cells of D23
-([examples/anemos_timing.out](examples/anemos_timing.out)). Three of them,
-one command per cycle:
+D22, the 3 pairs of D26, the 3 cases of D15 and the 28 cells of D23, and the
+3 stores of #118's `test_runner_read_write_cycles`
+([`src/top/dv/unit/test_anemos_runner.py`](../dv/unit/test_anemos_runner.py))
+([examples/anemos_timing.out](examples/anemos_timing.out), sections 2 to 5
+and 7). Five of them, one command per cycle:
 
 | Program | Own entries | ANEMOS | Why |
 |---|---|---|---|
 | `MAC GRF_B[1], EVEN_BANK, SRF_M[0]`, `NOP 1`, `MOV ODD_BANK, GRF_B[2]` (GRF_B[*k*] = *k* + 1) | the store reads GRF_B[2], the MAC accumulates onto GRF_B[1] | both use GRF_B[3] | the bank MAC reads its accumulator at 2, the store reads port 1 at its own command, 2: index 1 \| 2 = 3 (D22) |
 | `MUL GRF_A[0], EVEN_BANK, SRF_M[2]`, `MOV GRF_A[5], SRF_M[1]` (SRF_M[*i*] = 2^(*i*+1), bank 1.0) | 8.0, 4.0 | 16.0, 16.0 | the MUL reads SRF_M at 1, the MOV at its own command, 1: SRF_M[2 \| 1] = SRF_M[3] (D26) |
 | `MAD GRF_A[0], GRF_A[1], SRF_M[2], SRF_A[2]`, `MOV GRF_A[5], SRF_M[1]` (GRF_A[1] = 2, SRF_A[*i*] = −2^(*i*+1)) | 8.0, 4.0 | 0.0, −16.0 | the addend is read at 1, with the MOV's read: index 3 and select SRF_A, so 2 × 8 + SRF_A[3] = 0 and the MOV copies SRF_A[3] (D26) |
+| `MAC GRF_B[0], EVEN_BANK, SRF_M[0]` twice, `NOP 3`, `MOV ODD_BANK, GRF_B[0]` (GRF_B[0] = 1.0, SRF_M[0] = 1.0, bank 1.0) | the store gives 3.0 (0x4200) | 2.0 (0x4000) | early read: the second MAC reads its accumulator at 3, the cycle the first writes it, and gets 1.0; with `NOP 1` between the MACs, 3.0 (#118) |
+| `MAD GRF_A[0], EVEN_BANK, GRF_A[1], SRF_A[1]`, `MOV SRF_A[1], GRF_B[2]`, `NOP 3`, `MOV EVEN_BANK, GRF_A[0]` (GRF_A[1] = 1.0, SRF_A[1] = 1.0, GRF_B[2] = 8.0, bank 1.0) | the store gives 1 × 1 + 1 = 2.0 (0x4000) | 9.0 (0x4880) | late read: the MAD reads its addend at 2, after the MOV wrote 8.0 into it at 1 (#118) |
 
 What the model assumes beyond the table: SRC0 of a GRF reads through port 1,
 SRC1 through port 2, the MAC accumulator through GRF_B's port 1. Every
@@ -371,10 +418,15 @@ programming rule everywhere else. **[bankside]**
   The papers don't say how the register files are read and written within a
   cycle. ANEMOS's register files are not write-through: their read method
   returns the stored `reg[]` signals, which change only after the clock edge
-  (`rf_twoport.h`, `rf_threeport.h` at `f2d4018`; read, not run). Its
+  (`rf_twoport.h`, `rf_threeport.h` at `f2d4018`), and probe D21 measured
+  it: a read in the cycle of the write returns the old value. Its
   pipeline is shorter (one MULT and one ADD stage, `MULT_STAGES` =
   `ADD_STAGES` = 1), so its distances differ anyway, and VER-2 inserts the
-  bankside gap slots when it translates a kernel.
+  bankside gap slots when it translates a kernel. Those gaps don't make
+  ANEMOS read in program order everywhere: back-to-back MACs into one
+  accumulator read the old accumulator, and a MAD's late addend read can
+  see the next command's write (early and late reads in
+  [ANEMOS's timing, compared](#anemoss-timing-compared)).
 - **[TOP-HAZ-2]** **Accumulator bypass.** MAC reads its accumulator GRF_B[DST#] in
   S4, not S2. If the instruction in S5 in that cycle writes the same GRF_B
   entry, the accumulator is taken from the S5 result instead of the register

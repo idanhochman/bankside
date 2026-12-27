@@ -1020,9 +1020,10 @@ Every row was run on ANEMOS itself by the probes of #116, one or more per
 row ([anemos_probes.md](../dv/doc/anemos_probes.md), on `pim-cores` with
 ANEMOS's default `defs.h` and one command per cycle; a cell that says "not
 checked" is the part a probe can't reach), and the table was settled against
-their results in #117. The timing rows (GRF_B read ports,
-other shared read ports, when writes land) follow from one table of ANEMOS's
-read and write cycles, in the theory of operation's
+their results in #117. The timing rows (a read in the cycle its entry is
+written, GRF_B read ports, other shared read ports, when writes land)
+follow from one table of ANEMOS's read and write cycles, in the theory of
+operation's
 [ANEMOS's timing, compared](theory_of_operation.md#anemoss-timing-compared).
 
 | Difference | Rule | bankside | ANEMOS |
@@ -1049,7 +1050,7 @@ read and write cycles, in the theory of operation's
 | `err_illegal` | [TOP-ISA-2] | exists | none |
 | Index values 8 to 31 | [ANEMOS's layout](#anemoss-layout) | can't be encoded | encodable; its files have 8 entries, and they read 0 for an index above 7 and ignore a write to one (`rf_twoport.h`, `rf_threeport.h`; probe D19) |
 | Register files on reset | [TOP-ARCH-5], [TOP-ARCH-9] | kept; never-written entries hold an unpredicted power-up value | cleared to 0 |
-| A read in the cycle its entry is written | [TOP-HAZ-1] | write-through: the new value | the stored, old value (its gap slots differ anyway, [TOP-HAZ-3]) |
+| A read in the cycle its entry is written | [TOP-HAZ-1] | write-through: the new value | the stored, old value (probe D21; its gap slots differ anyway, [TOP-HAZ-3]). With its latencies, even at bankside's distances a read can be in or before the cycle an older write lands, or after a younger one landed: back-to-back MACs into one accumulator read the old one (1 + 1 = 2.0, not 3.0; with one command between them, 3.0), and a MAD with a bank operand followed directly by a MOV into its SRF_A addend adds the MOV's value (9.0, not 2.0). Both run on ANEMOS (#118); every such pair is listed under early and late reads in [ANEMOS's timing, compared](theory_of_operation.md#anemoss-timing-compared) |
 | GRF_B read ports | [TOP-ARCH-10] | 3: the MAC accumulator has its own | 2: the accumulator's index is ORed into port 1's, so the MAC and the instruction that reads GRF_B through port 1 1 command after a MAC with register sources, or 2 commands after a MAC with a bank operand, both read the entry at the ORed index (probe D22) |
 | Other shared read ports | [TOP-ARCH-10] | each read port serves one instruction per cycle; SRF_M and SRF_A have a port each | an operand read after its command's cycle (every register operand of an ADD, MUL, MAD or MAC with a bank operand; MAD's addend) shares its port with the next instruction's read, and both read the entry at the ORed index: a read of the same file 1 command after an ADD, MUL, MAD or MAC with a bank operand or a MAD with register sources, and 2 after a MAD with a bank operand (its addend); SRF_M and SRF_A share one port (probe D26). The MAC accumulator is the row above |
 | When writes land | [TOP-PIPE-1] | in S5, like every other write: at most one write per cycle, in program order | at the instruction's own latency, 0 to 3 cycles after its command (0 for a MOV from a register and a bank store); a younger instruction can write before an older one, and two writes to one file in one cycle become one write with index and source select ORed, which gives 0x0000 in case H (probe D23) |
@@ -1117,8 +1118,17 @@ EXIT
 ```
 
 The MACs run back to back thanks to the accumulator bypass. The store reads
-GRF_B[0] as a source, so it needs the 2-slot gap after the last MAC. ANEMOS
-doesn't need one, because its MULT and ADD stages are one cycle each.
+GRF_B[0] as a source, so it needs the 2-slot gap after the last MAC.
+
+ANEMOS, issued one command per cycle, needs other gaps for the same kernel.
+A MAC with a bank operand writes its accumulator 3 cycles after its command
+and reads it 2 cycles after, and a read in the cycle of the write gets the
+old value, so consecutive MACs into GRF_B[0] need one command between them
+(back to back, the second adds onto the accumulator as it was before the
+first MAC wrote it; run on ANEMOS by #118), and the store, which reads at
+its own command, needs three after the last MAC (from the timing table, not
+run). See early reads in
+[ANEMOS's timing, compared](theory_of_operation.md#anemoss-timing-compared).
 
 ### ReLU in place over n columns (loop)
 

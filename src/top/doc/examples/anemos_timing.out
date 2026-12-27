@@ -73,4 +73,48 @@ ok   case H: bankside 2.0, ANEMOS 0.0 (measured: D23 ADD, d = 1, 0x0000)
 ok   case H': bankside 2.0, ANEMOS 1.25, the ADD's value landing last (measured: D23 ADD bank, d = 1)
 ok   case I: bankside writes GRF_A[0] and GRF_A[1] in cycles 5 and 6; ANEMOS makes one write of GRF_A[0 | 1] = GRF_A[1] <- 0 (predicted by the rule; not probed)
 
+7. A read sees the entry as stored at the start of its cycle: the writes that landed in
+   earlier cycles, older or younger, and not the one landing in its own cycle (probe D21)
+   (the programs of #118's test_runner_read_write_cycles; one command per cycle from cycle 0,
+    a NOP n takes the next n cycles, bank 1.0)
+
+   back-to-back MACs:
+     cycle 0: MAC GRF_B[0], EVEN_BANK, SRF_M[0]             ANEMOS: reads SRF_M[0] at 1, GRF_B[0] at 2; writes at 3
+                                                            bankside: S2 reads at 1, accumulator at 3; writes at 4
+     cycle 1: MAC GRF_B[0], EVEN_BANK, SRF_M[0]             ANEMOS: reads SRF_M[0] at 2, GRF_B[0] at 3; writes at 4
+                                                            bankside: S2 reads at 2, accumulator at 4; writes at 5
+     cycle 5: MOV ODD_BANK, GRF_B[0]                        ANEMOS: reads GRF_B[0] at 5; writes at 5
+                                                            bankside: S2 reads at 6; writes at 9
+ok   back-to-back MACs: ANEMOS stores model 0x4000, measured 0x4000; bankside (program order, [TOP-HAZ-2]) 0x4200
+   MACs one command apart:
+     cycle 0: MAC GRF_B[0], EVEN_BANK, SRF_M[0]             ANEMOS: reads SRF_M[0] at 1, GRF_B[0] at 2; writes at 3
+                                                            bankside: S2 reads at 1, accumulator at 3; writes at 4
+     cycle 2: MAC GRF_B[0], EVEN_BANK, SRF_M[0]             ANEMOS: reads SRF_M[0] at 3, GRF_B[0] at 4; writes at 5
+                                                            bankside: S2 reads at 3, accumulator at 5; writes at 6
+     cycle 6: MOV ODD_BANK, GRF_B[0]                        ANEMOS: reads GRF_B[0] at 6; writes at 6
+                                                            bankside: S2 reads at 7; writes at 10
+ok   MACs one command apart: ANEMOS stores model 0x4200, measured 0x4200; bankside (program order, [TOP-HAZ-2]) 0x4200
+   MAD, then MOV into its addend:
+     cycle 0: MAD GRF_A[0], EVEN_BANK, GRF_A[1], SRF_A[1]   ANEMOS: reads GRF_A[1] at 1, SRF_A[1] at 2; writes at 3
+                                                            bankside: S2 reads at 1; writes at 4
+     cycle 1: MOV SRF_A[1], GRF_B[2]                        ANEMOS: reads GRF_B[2] at 1; writes at 1
+                                                            bankside: S2 reads at 2; writes at 5
+     cycle 5: MOV EVEN_BANK, GRF_A[0]                       ANEMOS: reads GRF_A[0] at 5; writes at 5
+                                                            bankside: S2 reads at 6; writes at 9
+ok   MAD, then MOV into its addend: ANEMOS stores model 0x4880, measured 0x4880; bankside (program order, [TOP-HAZ-2]) 0x4000
+
+   Which pairs, by the table, at bankside's distances (d = commands between the two):
+     early: a source of MOV from a register, bank store  reads in or before the cycle MAD, MAC with a bank operand writes, d = 3
+     early: a source of ADD, MUL, register sources       reads in or before the cycle MAD, MAC with a bank operand writes, d = 3
+     early: a source of MAD, MAC, register sources       reads in or before the cycle MAD, MAC with a bank operand writes, d = 3
+     early: MAC's accumulator, register sources          reads in or before the cycle ADD, MUL with a bank operand writes, d = 1
+     early: MAC's accumulator, register sources          reads in or before the cycle MAD, MAC, register sources writes, d = 1
+     early: MAC's accumulator, register sources          reads in or before the cycle MAD, MAC with a bank operand writes, d = 1
+     early: MAC's accumulator, register sources          reads in or before the cycle MAD, MAC with a bank operand writes, d = 2
+     early: MAC's accumulator, bank operand              reads in or before the cycle MAD, MAC with a bank operand writes, d = 1
+     late:  MAD's addend, bank operand                   reads after MOV from a register, bank store wrote, d = 1
+     late:  MAC's accumulator, bank operand              reads after MOV from a register, bank store wrote, d = 1
+ok   early reads: a register-source read 3 commands after a MAD or MAC with a bank operand; a MAC accumulator 1 command after a 2- or 3-cycle producer, 2 after a 3-cycle one
+ok   late reads: only a read at 2 (MAD's addend, MAC's accumulator, bank operand) against a MOV from a register on the next command
+
 ok   all checks pass
