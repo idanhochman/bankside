@@ -94,13 +94,13 @@ FAULTS = {
                    "IMM0 > PC not illegal ([TOP-ISA-26]): the JUMP wraps"),
     "pc_no_wrap": ("model_core", "PC_MOD = CRF_ENTRIES ", "PC_MOD = 2 * CRF_ENTRIES ",
                    "PC + 1 doesn't wrap from 31 to 0 ([TOP-ISA-8])"),
-    "cfg_while_busy": ("model", "        if cin.cfg_wr_en and not out.busy and not cin.trig_valid:",
-                       "        if cin.cfg_wr_en and not cin.trig_valid:",
+    "cfg_while_busy": ("model", "        if out.busy or cin.trig_valid:",
+                       "        if cin.trig_valid:",
                        "a configuration write while busy takes effect ([TOP-IF-8])"),
-    "no_unwritten_report": ("model", "            for f, i in unwritten:", "            for f, i in []:",
+    "no_unwritten_report": ("model", "        for f, i in [] if removed else unwritten:", "        for f, i in []:",
                             "a source read of an entry never written isn't reported ([TOP-ARCH-5])"),
-    "reset_clears_rf": ("model", "        self.issued = []\n\n    def _step_before_reset",
-                        "        self.issued = []\n        self.rf = mc.RegFiles()\n\n    def _step_before_reset",
+    "reset_clears_rf": ("model", "        self.hist = []\n\n    def _step_before_reset",
+                        "        self.hist = []\n        self.rf = mc.RegFiles()\n\n    def _step_before_reset",
                         "reset clears the register files (ANEMOS, [TOP-ARCH-5])"),
     "oracle_maximum": ("np_oracle", "return np.where(np.signbit(x), np.float16(0), x).view(np.uint16).astype(np.uint16)",
                        "return np.maximum(x, np.float16(0)).view(np.uint16).astype(np.uint16)",
@@ -235,6 +235,8 @@ def main(argv):
         print("| Fault | What it breaks | Tests that fail |")
         print("|---|---|---|")
         for name, (_, _, _, what) in faults.items():
+            if "the text to replace is in" in res[name].stdout + res[name].stderr:
+                raise SystemExit(f"fault {name} could not be applied: its text is gone from the source")
             failed = failed_tests(res[name].stdout)
             if not failed:
                 missed.append(name)
