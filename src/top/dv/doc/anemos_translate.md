@@ -364,6 +364,10 @@ Each is **[bankside]**, DV's own.
    checked on structure: the same kernel instructions, in the same order
    (the assembler's walker against the probes' ANEMOS control model), with
    the same words and addresses.
+   **Done in #119**: both tests now also run the model, as planned
+   ([vs_anemos.md](vs_anemos.md), section 2). The results and the faults
+   table on this page are #118's, at `615510f`, and weren't rerun: the
+   model's checks were added next to the old ones, none removed.
 
 ## Not verified
 

@@ -36,7 +36,7 @@ class Harness:
         """One cycle: the bank drives its data, the model steps, the bank
         takes the edge."""
         cin = CycleIn(bank_rd_data=self.bank.data_out(), **inputs)
-        out = self.model.step(cin)
+        out = self.model.step(cin, bank_rd_mask=self.bank.mask_out())
         self.bank.edge(out)
         self.outs.append(out)
         self.reports += out.reports
