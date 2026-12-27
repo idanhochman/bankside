@@ -1,0 +1,65 @@
+ANEMOS cnm_framework at f2d4018; patch: srf::comb_method writes rd_port only when its bits change
+time limit 5 s per run; 'hang' = pim-cores didn't finish, 'ends' = it finished
+
+SRF_M[0] = 0x7E00, never read
+    MOV EVEN_BANK, GRF_A[0]; EXIT
+    as built: hang  (no result in 5 s)  [agree: expected hang]
+    patched : ends  (1 store(s); last lanes 0..3: 33D8 BC4B 37C2 3F92)  [agree: expected ends]
+SRF_M[0] = 0xFE00, never read
+    MOV EVEN_BANK, GRF_A[0]; EXIT
+    as built: hang  (no result in 5 s)  [agree: expected hang]
+    patched : ends  (1 store(s); last lanes 0..3: 33D8 BC4B 37C2 3F92)  [agree: expected ends]
+MOV SRF_M[0], GRF_A[1] (lane 0 a NaN), never read
+    MOV SRF_M[0], GRF_A[1]; MOV EVEN_BANK, GRF_A[2]; EXIT
+    as built: hang  (no result in 5 s)  [agree: expected hang]
+    patched : ends  (1 store(s); last lanes 0..3: 3CA9 C7BD C632 431F)  [agree: expected ends]
+MOV GRF_A[2], SRF_M[3], SRF_M[3] a NaN
+    MOV GRF_A[2], SRF_M[3]; MOV EVEN_BANK, GRF_A[2]; EXIT
+    as built: hang  (no result in 5 s)  [agree: expected hang]
+    patched : ends  (1 store(s); last lanes 0..3: 7E00 7E00 7E00 7E00)  [agree: expected ends]
+MOV GRF_A[2], SRF_A[3], SRF_A[3] a NaN
+    MOV GRF_A[2], SRF_A[3]; MOV EVEN_BANK, GRF_A[2]; EXIT
+    as built: hang  (no result in 5 s)  [agree: expected hang]
+    patched : ends  (1 store(s); last lanes 0..3: 7E00 7E00 7E00 7E00)  [agree: expected ends]
+MOV GRF_A[2], SRF_A[0], SRF_A[0] a NaN
+    MOV GRF_A[2], SRF_A[0]; MOV EVEN_BANK, GRF_A[2]; EXIT
+    as built: hang  (no result in 5 s)  [agree: expected hang]
+    patched : ends  (1 store(s); last lanes 0..3: 7E00 7E00 7E00 7E00)  [agree: expected ends]
+MOV SRF_A[1], SRF_M[3], SRF_M[3] a NaN
+    MOV SRF_A[1], SRF_M[3]; MOV EVEN_BANK, GRF_A[2]; EXIT
+    as built: hang  (no result in 5 s)  [agree: expected hang]
+    patched : ends  (1 store(s); last lanes 0..3: 3CA9 C7BD C632 431F)  [agree: expected ends]
+MOV(RELU) GRF_A[2], SRF_M[3], SRF_M[3] = 0xFE01
+    MOV(RELU) GRF_A[2], SRF_M[3]; MOV EVEN_BANK, GRF_A[2]; EXIT
+    as built: hang  (no result in 5 s)  [agree: expected hang]
+    patched : ends  (1 store(s); last lanes 0..3: FE01 FE01 FE01 FE01)  [agree: expected ends]
+ADD GRF_A[2], GRF_A[1], SRF_A[3], SRF_A[3] a NaN (D4's row)
+    ADD GRF_A[2], GRF_A[1], SRF_A[3]; NOP 3; MOV EVEN_BANK, GRF_A[2]; EXIT
+    as built: hang  (no result in 5 s)  [agree: expected hang]
+    patched : ends  (1 store(s); last lanes 0..3: 7E00 7E00 7E00 7E00)  [agree: expected ends]
+SRF_M[3] = NaN, never read
+    MOV EVEN_BANK, GRF_A[2]; EXIT
+    as built: ends  (1 store(s); last lanes 0..3: 3CA9 C7BD C632 431F)  [agree: expected ends]
+    patched : ends  (1 store(s); last lanes 0..3: 3CA9 C7BD C632 431F)  [agree: expected ends]
+SRF_A[0] = NaN, never read
+    MOV EVEN_BANK, GRF_A[2]; EXIT
+    as built: ends  (1 store(s); last lanes 0..3: 3CA9 C7BD C632 431F)  [agree: expected ends]
+    patched : ends  (1 store(s); last lanes 0..3: 3CA9 C7BD C632 431F)  [agree: expected ends]
+MOV SRF_A[0], GRF_A[1] (lane 0 a NaN), never read
+    MOV SRF_A[0], GRF_A[1]; MOV EVEN_BANK, GRF_A[2]; EXIT
+    as built: ends  (1 store(s); last lanes 0..3: 3CA9 C7BD C632 431F)  [agree: expected ends]
+    patched : ends  (1 store(s); last lanes 0..3: 3CA9 C7BD C632 431F)  [agree: expected ends]
+MOV SRF_M[1], GRF_A[1] (lane 0 a NaN), never read
+    MOV SRF_M[1], GRF_A[1]; MOV EVEN_BANK, GRF_A[2]; EXIT
+    as built: ends  (1 store(s); last lanes 0..3: 3CA9 C7BD C632 431F)  [agree: expected ends]
+    patched : ends  (1 store(s); last lanes 0..3: 3CA9 C7BD C632 431F)  [agree: expected ends]
+SRF_M[0] = +Inf, never read
+    MOV EVEN_BANK, GRF_A[2]; EXIT
+    as built: ends  (1 store(s); last lanes 0..3: 3CA9 C7BD C632 431F)  [agree: expected ends]
+    patched : ends  (1 store(s); last lanes 0..3: 3CA9 C7BD C632 431F)  [agree: expected ends]
+control, no SRF: MUL GRF_A[2], GRF_A[1], GRF_B[1], GRF_A[1] a NaN (D4's row)
+    MUL GRF_A[2], GRF_A[1], GRF_B[1]; NOP 3; MOV EVEN_BANK, GRF_A[2]; EXIT
+    as built: hang  (no result in 5 s)  [agree: expected hang]
+    patched : hang  (no result in 5 s)  [agree: expected hang]
+
+15 cases, 0 differ from the expected outcome

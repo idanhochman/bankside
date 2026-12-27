@@ -878,6 +878,10 @@ output is [anemos_nan_survey.out](examples/anemos_nan_survey.out)):
 | MAD, NaN product (bank operand), or NaN SRF_A addend | doesn't finish |
 | MAC, NaN product (bank operand) | finishes, 0x7E00 |
 | MAC, NaN accumulator (GRF_B), bank operand 1.0 | finishes, 0x7E00 |
+| MOV from an SRF entry holding a NaN: into a GRF (with R = 0 or 1), or into the other SRF; any index, SRF_M or SRF_A (#119, #165) | doesn't finish |
+| SRF_M[0] holding a NaN, read or not: loaded by the host (0x7E00, 0xFE00), or written by `MOV SRF_M[0], GRF_A[1]` (#119, #165) | doesn't finish |
+| A NaN that nothing reads in SRF_M[1], SRF_M[3] or SRF_A[0], loaded by the host or written by a MOV from a GRF (#119, #165) | finishes |
+| SRF_M[0] = +Inf, never read (#119, #165) | finishes |
 
 So the half column is what ANEMOS's arithmetic library computes, and
 ANEMOS's model gives it only where the run finishes. A kernel that puts a NaN
@@ -895,11 +899,82 @@ weighed (#152): (a) add them to the table and narrow the unmeasured list
 (chosen: the table is then the one place that lists what ANEMOS does, and
 [VER-2]'s runner can read every measured case from it); (b) only drop them
 from the unmeasured list, which would leave two measured results stated
-nowhere in the spec. Still not measured: a NaN in only some lanes of a
-survey case, and a NaN in an operand position the survey doesn't name (for
-example a MAD with a NaN GRF operand, or a MAC with a NaN in a register
-product operand). Why it hangs isn't verified either; it is consistent with a NaN never comparing equal to itself, so that a SystemC
-signal written with a NaN always looks changed.
+nowhere in the spec.
+
+**A NaN on ANEMOS's SRF read port.** The last four rows were measured by
+DV's [VER-2] runs in #119 and run again for #165, each on ANEMOS as built and
+on a copy with one line changed (below). Their rule, read from ANEMOS's code
+and confirmed by both runs: **ANEMOS's model doesn't finish once its SRF read
+port carries a NaN**. **[ANEMOS]** (read from the source, measured).
+
+- *The port.* ANEMOS's SRF has one read port for SRF_M and SRF_A
+  ([ANEMOS's timing, compared](#anemoss-timing-compared)). In each cycle it
+  carries the entry ANEMOS's decoder selects for the SRF operand read in that
+  cycle, and in every cycle with no SRF read, index 0 of SRF_M: the decoder's
+  `comb_method` (`src/instr_decoder.cpp`) sets each SRF read index and
+  SRF_A/SRF_M select to 0 before it decodes, and drives the port with the OR
+  of this cycle's read and the pipelined later reads (its line 1298), all 0
+  when none is pending. So SRF_M[0] is on the port whenever no instruction
+  reads an SRF, as in every kernel's last cycles. #165's guess is right.
+- *The loop.* `src/imc_core.h` binds the port's output signal `srf_out` both
+  to the port (`scalarrf->rd_port(srf_out)`) and back to the SRF's own input
+  for SRF-to-SRF moves (`scalarrf->srf_in(srf_out)`). `srf::comb_method`
+  (`src/srf.cpp`) is sensitive to `srf_in` and writes the port. That is a
+  loop with no clock in it: each write of `srf_out` wakes `comb_method`,
+  which writes `srf_out` again. SystemC 2.3's `sc_signal` counts a write as a
+  change, and notifies its readers, only when `!(new == current)`, so the
+  second write of an ordinary value is no change and the loop stops after one
+  turn. ANEMOS's data type is `half` (default `defs.h`), and half's
+  `operator==` is false whenever an operand is a NaN (`src/half.hpp`, line
+  2878; 0x7E00 == 0x7E00 is false). With a NaN on the port every write is a
+  change: the delta cycles never end and simulation time stops at that cycle.
+  +Inf compares equal to itself, so SRF_M[0] = +Inf finishes.
+- *Shown on ANEMOS's own SRF.* [anemos_srf_nan.cpp](examples/anemos_srf_nan.cpp)
+  links ANEMOS's `src/srf.cpp` unchanged, wired as `imc_core.h` wires it, and
+  counts `srf_out`'s changes in one time step
+  ([anemos_srf_nan.out](examples/anemos_srf_nan.out)). A NaN loaded into
+  SRF_M[0] with the port idle (0x7E00, 0xFE00, 0x7C01), or into SRF_M[3],
+  SRF_A[3] or SRF_A[0] with the port selecting that entry, makes more than
+  10000 changes at one time stamp. A NaN in SRF_M[3] or SRF_A[0] with the
+  port idle, +Inf in SRF_M[0], and the two NaN cases again with `srf_in`
+  bound to a separate signal (no loop) all finish.
+- *Confirmed on `pim-cores`.* [anemos_srf_nan_runs.py](examples/anemos_srf_nan_runs.py)
+  runs 15 kernels with DV's runner on `pim-cores` as built and on a scratch
+  copy whose `srf::comb_method` writes the port only when the selected value's
+  bits differ from the port's
+  ([anemos_srf_nan_runs.out](examples/anemos_srf_nan_runs.out)). As built,
+  every kernel with a NaN on the port doesn't finish (the cases of the rows
+  above, plus D4's ADD with a NaN SRF_A operand); patched, every one of them
+  finishes, and the MOVs from a NaN entry into a GRF store that NaN in every
+  lane (with R = 1, 0xFE01 is kept: ANEMOS's ReLU, [ReLU compared](#relu-compared)). The
+  kernels with no NaN on the port finish on both builds with the same stores.
+  The control, D4's MUL with a NaN GRF operand and no SRF operand, doesn't
+  finish on either build.
+
+What the rule covers: the survey's ADD with a NaN SRF_A operand, MUL with a
+NaN SRF_M operand and MAD with a NaN SRF_A addend are this rule, and so is
+any MOV from a NaN SRF entry and any NaN in SRF_M[0]. A NaN in another SRF
+entry is harmless until an instruction reads it. The rule doesn't explain the
+MUL with a NaN GRF or bank operand, 0 × Inf, or the MAD with a NaN product:
+they hang with the SRF loop cut, so some other path of ANEMOS's model loops
+there. That cause is not verified: it may be the same `half` comparison on
+another zero-delay loop (the FPU's input multiplexer is sensitive to the
+multipliers' outputs, `src/fpu.h`), but that path wasn't traced.
+
+Still not measured: a NaN in only some lanes of a survey case; a NaN in an
+operand position the survey doesn't name (for example a MAD with a NaN GRF
+operand, or a MAC with a NaN in a register product operand); and a NaN reached
+on the SRF port only through ANEMOS's shared port, at the ORed index of two
+reads in one cycle that names neither entry (for example SRF_A[1] and SRF_A[2]
+read in one cycle read SRF_A[3]). The rule predicts the last doesn't finish;
+[VER-2] never runs it, since its translator excludes every kernel with two
+reads on one ANEMOS port in a cycle. Options weighed (#165): (a) add the
+measured rows and the rule with its proof (chosen: the rule names every SRF
+case at once, including those not run, and says which hangs it doesn't
+explain); (b) leave the survey as it was, with the cases only in [VER-2]'s
+NaN row and DV's review page; (c) add the rows without the rule, which would
+leave the next SRF case unpredicted. bankside is unchanged: [TOP-FP-6] and
+[TOP-FP-9] stand, and an SRF holding a NaN is an ordinary value in bankside.
 
 What the cases show:
 

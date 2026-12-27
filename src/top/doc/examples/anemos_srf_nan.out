@@ -1,0 +1,34 @@
+half operator==: 0x7E00 == 0x7E00 is false, 0x7C00 == 0x7C00 is true, 0x3C00 == 0x3C00 is true
+NaN 0x7E00 loaded into SRF_M[0], port idle (SRF_M, index 0)
+    loop: srf_out changed more than 10000 times at 3 ns, value 0x7E00
+  -> doesn't finish (endless delta cycles)
+NaN 0xFE00 loaded into SRF_M[0], port idle
+    loop: srf_out changed more than 10000 times at 3 ns, value 0xFE00
+  -> doesn't finish (endless delta cycles)
+NaN 0x7C01 (signalling) loaded into SRF_M[0], port idle
+    loop: srf_out changed more than 10000 times at 3 ns, value 0x7C01
+  -> doesn't finish (endless delta cycles)
+NaN loaded into SRF_M[3], port idle
+    finished: 8500 ps, srf_out = 0x0000
+  -> finishes
+NaN loaded into SRF_A[0], port idle
+    finished: 8500 ps, srf_out = 0x0000
+  -> finishes
+NaN loaded into SRF_M[3], port reads SRF_M[3]
+    loop: srf_out changed more than 10000 times at 3500 ps, value 0x7E00
+  -> doesn't finish (endless delta cycles)
+NaN loaded into SRF_A[3], port reads SRF_A[3]
+    loop: srf_out changed more than 10000 times at 3500 ps, value 0x7E00
+  -> doesn't finish (endless delta cycles)
+NaN loaded into SRF_A[0], port reads SRF_A[0]
+    loop: srf_out changed more than 10000 times at 3500 ps, value 0x7E00
+  -> doesn't finish (endless delta cycles)
++Inf loaded into SRF_M[0], port idle
+    finished: 8500 ps, srf_out = 0x7C00
+  -> finishes
+control: NaN in SRF_M[0], port idle, srf_in not fed back
+    finished: 8500 ps, srf_out = 0x7E00
+  -> finishes
+control: NaN in SRF_A[3], port reads it, srf_in not fed back
+    finished: 8500 ps, srf_out = 0x7E00
+  -> finishes
