@@ -302,7 +302,10 @@ to differ, the rule is right.
   | EXIT | 0 | cleared: `loop_active` ← 0, `loop_cnt` ← 0, also if *jres* | 0 (stays) | [TOP-ISA-5] |
   | OP | *p* + 1 | *loop′* if *jres* | 0 (stays) | [TOP-ISA-8] |
 
-  So EXIT's clear wins over a JUMP resolved in the same slot. With an
+  So EXIT's clear wins over a JUMP resolved in the same slot. An EXIT
+  that finds `loop_active` = 1, in that case or after a slot that left it
+  at 1, arises only after a CRF write in mid-kernel ([TOP-ISA-5]); the
+  top guide's cases G and H trace both. With an
   in-range JUMP, `loop_cnt` stays within 0 to 2046, and `nop_cnt` within 0
   to 254. ILL after a resolved JUMP keeps the JUMP's effect: the JUMP was
   legal, only the word it led to is not. [TOP-ISA-24] and [TOP-ISA-26]

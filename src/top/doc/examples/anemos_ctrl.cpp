@@ -155,5 +155,68 @@ int sc_main(int, char **) {
         }
         std::printf("\n");
     }
+
+    // Cases G and H (#155): EXIT reached with jmp_act_reg = 1, through host
+    // CRF writes between two triggering commands of one kernel. Kernel 1 is
+    // MOV, MOV, MOV, EXIT; after its first two commands the host rewrites
+    // CRF[1] and CRF[2] (case G) or CRF[0] and CRF[2] (case H) and goes on.
+    // Then the host loads kernel 2 (MOV, JUMP -1, 2, EXIT: the MOV meant to
+    // run 3 times) and triggers it. A host write takes one cycle with
+    // decode_en = 0; it is printed as a "write" line, not a numbered cycle.
+    struct Wr { unsigned idx; uint32_t word; };
+    struct Ext {
+        std::string name;
+        std::vector<Wr> mid;     // after the first two commands
+        int kernel1;             // commands after the writes
+        int kernel2;             // commands of kernel 2
+    };
+    std::vector<Ext> ext = {
+        {"G: CRF writes mid-run, EXIT inside the new loop body (TOP-ISA-5)",
+         {{1, EXIT}, {2, JUMP(2, 1)}}, 3, 4},
+        {"H: CRF writes mid-run, EXIT at the new JUMP's target (TOP-ISA-5)",
+         {{0, EXIT}, {2, JUMP(2, 1)}}, 2, 4},
+    };
+    auto host_write = [&](unsigned i, uint32_t w) {
+        decode_en = false; crf_wr_en = true; crf_wr_addr = i; crf_in = w;
+        sc_start(10, SC_NS);
+        crf_wr_en = false;
+        std::printf("  write CRF[%u] %s\n", i, opname(w));
+    };
+    int cyc = 0;
+    auto command = [&]() {
+        decode_en = true;
+        sc_start(1, SC_NS);
+        std::printf("  %5d %4d %3u  %-5s %7u %3d %3u  -> %d %d %d\n", ++cyc,
+                    (int)decode_en.read(), (unsigned)pc.read(), opname(instr.read()),
+                    (unsigned)id.nop_cnt_reg.read(), (int)id.jmp_act_reg.read(),
+                    (unsigned)id.jmp_cnt_reg.read(), (int)count_en.read(),
+                    (int)jump_en.read(), (int)pc_rst.read());
+        sc_start(9, SC_NS);
+        decode_en = false;
+    };
+    for (auto &cs : ext) {
+        rst = false; decode_en = false; rf_access = false; crf_wr_en = false;
+        sc_start(10, SC_NS);
+        rst = true;
+        std::vector<uint32_t> k1 = {MOV_A0, MOV_B0, MOV_A1, EXIT};
+        for (unsigned i = 0; i < CRF_ENTRIES; i++) {
+            crf_wr_en = true; crf_wr_addr = i;
+            crf_in = i < k1.size() ? k1[i] : NOP(1);
+            sc_start(10, SC_NS);
+        }
+        crf_wr_en = false;
+        sc_start(10, SC_NS);
+        std::printf("Case %s\n", cs.name.c_str());
+        std::printf("  cycle trig  PC  word  nop_cnt act cnt  -> count_en jump_en pc_rst\n");
+        cyc = 0;
+        command(); command();
+        for (auto &w : cs.mid) host_write(w.idx, w.word);
+        for (int i = 0; i < cs.kernel1; i++) command();
+        std::printf("  kernel 1 ends: jmp_act_reg %d jmp_cnt_reg %u\n",
+                    (int)id.jmp_act_reg.read(), (unsigned)id.jmp_cnt_reg.read());
+        host_write(0, MOV_A0); host_write(1, JUMP(1, 2)); host_write(2, EXIT);
+        for (int i = 0; i < cs.kernel2; i++) command();
+        std::printf("\n");
+    }
     return 0;
 }

@@ -95,3 +95,38 @@ Case F: NOP 3 with a trigger every 2nd cycle
       9    1   0  NOP         0   0   0  -> 1 0 0
      10    0   1  MOV         2   0   0  -> 0 0 0
 
+Case G: CRF writes mid-run, EXIT inside the new loop body (TOP-ISA-5)
+  cycle trig  PC  word  nop_cnt act cnt  -> count_en jump_en pc_rst
+      1    1   0  MOV         0   0   0  -> 1 0 0
+      2    1   1  MOV         0   0   0  -> 1 0 0
+  write CRF[1] EXIT
+  write CRF[2] JUMP
+      3    1   2  JUMP        0   0   0  -> 0 1 0
+      4    1   0  MOV         0   1   0  -> 1 0 0
+      5    1   1  EXIT        0   1   0  -> 1 0 1
+  kernel 1 ends: jmp_act_reg 1 jmp_cnt_reg 0
+  write CRF[0] MOV
+  write CRF[1] JUMP
+  write CRF[2] EXIT
+      6    1   0  MOV         0   1   0  -> 1 0 0
+      7    1   1  JUMP        0   1   0  -> 1 0 0
+      8    1   2  EXIT        0   0   0  -> 1 0 1
+      9    1   0  MOV         0   0   0  -> 1 0 0
+
+Case H: CRF writes mid-run, EXIT at the new JUMP's target (TOP-ISA-5)
+  cycle trig  PC  word  nop_cnt act cnt  -> count_en jump_en pc_rst
+      1    1   0  MOV         0   0   0  -> 1 0 0
+      2    1   1  MOV         0   0   0  -> 1 0 0
+  write CRF[0] EXIT
+  write CRF[2] JUMP
+      3    1   2  JUMP        0   0   0  -> 0 1 0
+      4    1   0  EXIT        0   1   0  -> 1 0 1
+  kernel 1 ends: jmp_act_reg 1 jmp_cnt_reg 0
+  write CRF[0] MOV
+  write CRF[1] JUMP
+  write CRF[2] EXIT
+      5    1   0  MOV         0   1   0  -> 1 0 0
+      6    1   1  JUMP        0   1   0  -> 1 0 0
+      7    1   2  EXIT        0   0   0  -> 1 0 1
+      8    1   0  MOV         0   0   0  -> 1 0 0
+
