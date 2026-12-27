@@ -20,6 +20,7 @@ import anemos_translate as at
 import asm
 import compare as cp
 import isa
+from anemos_kernels import KERNELS, by_group
 from anemos_util import kernel, random_instr, regs_all
 from harness import Harness
 from model import BankWrite, Model
@@ -194,12 +195,18 @@ def test_mask_travels(rng):
     assert r.mark("GRF_A", 1) == 0 and r.h.bank.column_mask(0, 3, 4) == 0
 
 
-def test_masks_off(rng):
-    """Marks never change a value: on random translated kernels with
-    negative NaNs in the data, Model(masks=True) gives the same writes as
-    Model(), and Model() gives no mark."""
-    n = 0
-    for i in range(40):
+def _marked_nonzero(w):
+    """Whether a write has a marked lane whose value isn't 0: a mark that
+    travelled (a ReLU's own marked lanes hold +0)."""
+    if w is None or not w.mask:
+        return False
+    if getattr(w, "file", "GRF").startswith("SRF"):
+        return w.data != 0
+    return any(w.mask >> l & 1 and v for l, v in enumerate(unpack(w.data)))
+
+
+def _random_relu_kernels(rng, count):
+    for i in range(count):
         # random instructions, most MOVs with R = 1, a NOP 3 after each so
         # that ANEMOS's timing excludes few of them
         lines = []
@@ -213,8 +220,23 @@ def test_masks_off(rng):
             if isinstance(v, list):
                 for l in rng.sample(range(16), 4):
                     v[l] = rng.choice(NEG_NAN)
+        yield k
+
+
+def test_masks_off(rng):
+    """Marks never change a value: on random translated kernels with
+    negative NaNs in the data, and on the directed masked kernels of
+    test_vs_anemos.py (on the model only, no ANEMOS), Model(masks=True)
+    gives the same writes as Model(), and Model() gives no mark. Enough of
+    the marked lanes hold values other than 0 (marks that travelled through
+    arithmetic or a broadcast; a ReLU's own marked lanes hold +0) for a
+    value change to show."""
+    n = travelled = 0
+    directed = [KERNELS[name].build(rng) for name in by_group("masked")]
+    for k in list(_random_relu_kernels(rng, 40)) + directed:
         tr = at.translate(k, rng)
         if not tr.ok:
+            assert k not in directed, [str(r) for r in tr.reasons]
             continue
         on, off = cp.run_model(tr, masks=True), cp.run_model(tr, masks=False)
         wr = lambda h: [(o.rf_write, o.bank_wr) for o in h.outs]
@@ -223,7 +245,9 @@ def test_masks_off(rng):
         assert strip(wr(on)) == strip(wr(off))
         assert all((a is None or a.mask == 0) and (b is None or b.mask == 0) for a, b in wr(off))
         n += any((a is not None and a.mask) or (b is not None and b.mask) for a, b in wr(on))
+        travelled += any(_marked_nonzero(a) or _marked_nonzero(b) for a, b in wr(on))
     assert n >= 5, f"only {n} kernels with a mark: the test is too weak"
+    assert travelled >= 3, f"only {travelled} kernels with a marked lane other than 0: the test is too weak"
 
 
 # --- the comparison ------------------------------------------------------------------------
