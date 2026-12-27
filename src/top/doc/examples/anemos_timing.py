@@ -13,7 +13,8 @@ instruction's own command, and two consequences:
     index and source select are the bit-wise OR of the two.
 
 This script is that description turned into a small cycle model, run on the
-programs of probes D15, D22, D23 and D26, and compared with what the probes
+programs of probes D15, D22, D23 and D26 and of #118's
+`test_runner_read_write_cycles` (section 7), and compared with what was
 measured on ANEMOS itself (src/top/dv/doc/anemos_probes.md; the values below
 are transcribed from `python3 -I src/top/dv/anemos/probes/run_probes.py D15
 D22 D23 D26`, rerun at bankside commit 755799a). It does not run ANEMOS: it
@@ -324,6 +325,90 @@ check(out["I"][2] == [(2, "GRF_A", [0, 1], 1)] and out["I"][1]["GRF_A[1]"] == 0.
       and out["I"][1]["GRF_A[0]"] == 0.125,
       "case I: bankside writes GRF_A[0] and GRF_A[1] in cycles 5 and 6; ANEMOS makes one write of "
       "GRF_A[0 | 1] = GRF_A[1] <- 0 (predicted by the rule; not probed)")
+
+# --- 7. Reads against older and younger writes (#118, #158) ----------------
+print("\n7. A read sees the entry as stored at the start of its cycle: the writes that landed in\n"
+      "   earlier cycles, older or younger, and not the one landing in its own cycle (probe D21)\n"
+      "   (the programs of #118's test_runner_read_write_cycles; one command per cycle from cycle 0,\n"
+      "    a NOP n takes the next n cycles, bank 1.0)\n")
+MACB = "MAC GRF_B[0], EVEN_BANK, SRF_M[0]"
+RW = [("back-to-back MACs", [(0, MACB), (1, MACB), (5, "MOV ODD_BANK, GRF_B[0]")],
+       {"GRF_B[0]": 1.0, "SRF_M[0]": 1.0}, 0x4000, 0x4200),
+      ("MACs one command apart", [(0, MACB), (2, MACB), (6, "MOV ODD_BANK, GRF_B[0]")],
+       {"GRF_B[0]": 1.0, "SRF_M[0]": 1.0}, 0x4200, 0x4200),
+      ("MAD, then MOV into its addend", [(0, "MAD GRF_A[0], EVEN_BANK, GRF_A[1], SRF_A[1]"),
+                                         (1, "MOV SRF_A[1], GRF_B[2]"), (5, "MOV EVEN_BANK, GRF_A[0]")],
+       {"GRF_A[1]": 1.0, "SRF_A[1]": 1.0, "GRF_B[2]": 8.0}, 0x4880, 0x4000)]
+
+
+def in_order_store(prog, regs, bank):
+    regs = dict(regs)
+    for _, text in prog:
+        op, dst, srcs = parse(text)
+        v = [bank if is_bank(s) else regs[s] for s in srcs]
+        if op == "MAC":
+            r = regs[dst] + v[0] * v[1]
+        elif op == "MAD":
+            r = v[0] * v[1] + v[2]
+        else:
+            r = v[0]
+        if is_bank(dst):
+            return r
+        regs[dst] = r
+
+
+for name, prog, regs0, want, ours in RW:
+    print(f"   {name}:")
+    for c, text in prog:
+        reads, w = timing(parse(text))
+        rd = ", ".join(f"{opnd} at {c + dc}" for dc, _, opnd, _ in reads)
+        op = parse(text)[0]
+        bs = f"S2 reads at {c + 1}" + (f", accumulator at {c + 3}" if op == "MAC" else "")
+        print(f"     cycle {c}: {text:45} ANEMOS: reads {rd}; writes at {c + w}")
+        print(f"     {'':54} bankside: {bs}; writes at {c + 4}")
+    _, got, stores, _ = anemos(prog, regs0, bank=1.0)
+    a = bits(stores[len(prog) - 1])
+    b = bits(in_order_store(prog, regs0, 1.0))
+    check(a == want and b == ours,
+          f"{name}: ANEMOS stores model 0x{a:04X}, measured 0x{want:04X}; "
+          f"bankside (program order, [TOP-HAZ-2]) 0x{b:04X}")
+
+# Every pair that can read against a write out of program order, at bankside's own distances
+# (a translated kernel keeps them: a source 3 or more commands after its producer, [TOP-HAZ-3];
+# a MAC accumulator 1 or more, [TOP-HAZ-4]). One instruction per kind, as in section 1.
+print("\n   Which pairs, by the table, at bankside's distances (d = commands between the two):")
+WRITERS = [(name, timing(parse(text))[1]) for name, text in KINDS]
+READS = [("a source of " + name, dc, 3) for name, text in KINDS
+         for dc in sorted({dc for dc, _, _, role in timing(parse(text))[0] if role.startswith("src")})]
+READS += [("MAD's addend, register sources", 1, 3), ("MAD's addend, bank operand", 2, 3),
+          ("MAC's accumulator, register sources", 1, 1), ("MAC's accumulator, bank operand", 2, 1)]
+early, late = [], []
+for rname, r, dmin in READS:
+    for wname, L in WRITERS:
+        for d in range(dmin, 5):          # older writer d commands before the reader
+            if d + r <= L:
+                early.append((rname, wname, d))
+        for d in range(1, 5):             # younger writer d commands after the reader
+            if d + L < r:
+                late.append((rname, wname, d))
+for rname, wname, d in early:
+    print(f"     early: {rname:44} reads in or before the cycle {wname} writes, d = {d}")
+for rname, wname, d in late:
+    print(f"     late:  {rname:44} reads after {wname} wrote, d = {d}")
+check(early == [("a source of MOV from a register, bank store", "MAD, MAC with a bank operand", 3),
+                ("a source of ADD, MUL, register sources", "MAD, MAC with a bank operand", 3),
+                ("a source of MAD, MAC, register sources", "MAD, MAC with a bank operand", 3),
+                ("MAC's accumulator, register sources", "ADD, MUL with a bank operand", 1),
+                ("MAC's accumulator, register sources", "MAD, MAC, register sources", 1),
+                ("MAC's accumulator, register sources", "MAD, MAC with a bank operand", 1),
+                ("MAC's accumulator, register sources", "MAD, MAC with a bank operand", 2),
+                ("MAC's accumulator, bank operand", "MAD, MAC with a bank operand", 1)],
+      "early reads: a register-source read 3 commands after a MAD or MAC with a bank operand; "
+      "a MAC accumulator 1 command after a 2- or 3-cycle producer, 2 after a 3-cycle one")
+check(late == [("MAD's addend, bank operand", "MOV from a register, bank store", 1),
+               ("MAC's accumulator, bank operand", "MOV from a register, bank store", 1)],
+      "late reads: only a read at 2 (MAD's addend, MAC's accumulator, bank operand) "
+      "against a MOV from a register on the next command")
 
 if failures:
     print("\nFAIL:", *failures, sep="\n  ")
