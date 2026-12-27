@@ -407,7 +407,9 @@ n_unit = len({t for e in reqs.values() if isinstance(e, dict)
 
 print(f"spec IDs defined: {len(defined)}; testplan entries: {len(reqs)}")
 print(f"IDs with written tests: {len(has_w)} (with written RTL tests: {len(rtl_written)}); "
-      f"with planned tests only: {len(only_p)}; with no test, uncovered: {len(none)}: {', '.join(none)}")
+      f"with planned tests only: {len(only_p)}")
+print(f"  planned only: {', '.join(only_p)}")
+print(f"  no test, uncovered: {len(none)}: {', '.join(none)}")
 print("IDs with planned tests, by milestone: "
       + "; ".join(f"{ms}: {len(s)}" for ms, s in sorted(by_ms.items())))
 print(f"IDs with an uncovered part besides their tests: {len(part)}: {', '.join(part)}")
