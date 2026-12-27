@@ -1,0 +1,26 @@
+dump: src/top/dv/anemos/sim/run/kernels/vs_toy/pch_wave.fst
+run: .venv/bin/python src/top/dv/doc/vs_anemos_toy.py
+signals:
+  - clk
+  - RD
+  - WR
+  - {name: PC, format: dec}
+  - instr
+  - grfa_relu_en
+  - grfa_wr_en
+  - even2grfa
+  - grfa_out1
+  - grfa_out2
+  - fpu_out
+  - grfb_wr_en
+  - odd2grfb
+  - even_bus
+from: 304970ps
+to: 331300ps
+markers:
+  - {at: 308300ps, label: load}
+  - {at: 311636ps, label: ReLU}
+  - {at: 314970ps, label: ADD}
+  - {at: 321636ps, label: store 0}
+  - {at: 324970ps, label: store 1}
+width: 1600
