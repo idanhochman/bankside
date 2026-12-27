@@ -16,7 +16,10 @@ import asm
 import isa
 import anemos_stream as ast
 import anemos_translate as at
+import compare as cp
 import spec_cases
+from harness import Harness
+from model import Model
 from anemos_util import (bank_rules, ctrl_run, enc, kernel, random_instr, random_kernel,
                          regs_all, tight_kernel, with_pool)
 
@@ -316,17 +319,25 @@ def _rules_ok(words, triggers):
     return not findings and legal and not bank_rules(words, triggers)
 
 
+def _model_rules(tr):
+    """The rules the cycle-level model reports on the translated kernel's
+    stream (#119): [TOP-HAZ-3], [TOP-HAZ-6], [TOP-ARCH-5], ..."""
+    return sorted({r.rule for r in cp.run_model(tr, masks=False).reports})
+
+
 def test_tr_nop_insertion(rng):
     """Translated kernels keep the assembler's rule checks ([TOP-HAZ-3],
     [TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-14]) and [TOP-HAZ-6] along their
-    stream; every inserted NOP slot is needed: one slot fewer, in any of
-    them, breaks [TOP-HAZ-3] or [TOP-HAZ-6]. (Run on the reference model
-    with no rule-break report: #119, with the model.)"""
+    stream, and the cycle-level model, run on the stream, reports nothing
+    (#119); every inserted NOP slot is needed: one slot fewer, in any of
+    them, breaks [TOP-HAZ-3] or [TOP-HAZ-6], by those checks and by the
+    model's report."""
     trs = _translated(rng, 60)
     padded = 0
     for tr in trs:
         trig = ast.bankside_stream(tr).triggers
         assert _rules_ok(tr.words, trig), (tr.name, [asm.disasm(w, p)[0] for p, w in enumerate(tr.words)])
+        assert _model_rules(tr) == [], tr.name
         for i, p in enumerate(tr.pads):
             if not p:
                 continue
@@ -340,6 +351,8 @@ def test_tr_nop_insertion(rng):
             t2.nop_addresses = [(0, 31)] * sum(orig[s.pc] is None for s in t2.bankside)
             assert not _rules_ok(words, ast.bankside_stream(t2).triggers), \
                 f"{tr.name}: the NOP in front of word {i} works with {fewer[i]} slots"
+            assert set(_model_rules(t2)) & {"TOP-HAZ-3", "TOP-HAZ-6"}, \
+                f"{tr.name}: the model reports nothing with {fewer[i]} slots in front of word {i}"
     assert padded >= 10, f"only {padded} pads in 60 kernels: the test is too weak"
 
 
@@ -441,14 +454,43 @@ def test_tr_streams(rng):
         assert [h.data for h in bs.cfg if h.file == "CRF"] == tr.words
 
 
+def _inorder_original(tr):
+    """Model(inorder=True) on the kernel's own words translated without
+    NOPs (tr.base_words, the JUMPs' IMM0 as written), one trigger per slot
+    at the kernel's addresses (tr.addresses, which are those slots in
+    order), the same loads and bank."""
+    h = Harness(Model(inorder=True))
+    s = ast.bankside_stream(tr)
+    for w in s.cfg:
+        if w.file != "CRF":
+            h.load(w.file, w.idx, ast.lanes_to_int(w.data) if isinstance(w.data, list) else w.data)
+    h.program(tr.base_words)
+    for (b, row, col), lanes in s.bank_init.items():
+        h.bank.preload(b, row, col, ast.lanes_to_int(lanes))
+    steps, _ = at.run_steps(tr.base_words, 0)
+    assert len(steps) == len(tr.addresses)
+    h.run(tr.addresses)
+    return h
+
+
+def _state(h):
+    regs = {(f, i): h.read(f, i) for f in ("GRF_A", "GRF_B", "SRF_M", "SRF_A") for i in range(8)}
+    return [(w.sel, w.row, w.col, w.data) for w in h.bank_writes()], regs
+
+
 def test_tr_preserves_meaning(rng):
     """The translated kernel runs the same kernel instructions in the same
     order as ANEMOS does (bankside's run by the assembler's walker, ANEMOS's
     by the probes' control model), each translated word as translate_word
     gives it (JUMP's IMM0 aside), with the same addresses: so the bank
     writes can differ only by the intended differences and by timing, which
-    the exclusions and the inserted NOPs remove. (The model on both: #119.)"""
+    the exclusions and the inserted NOPs remove. And on the model (#119):
+    the cycle-level model on the translated kernel and its stream gives the
+    same bank writes, in order, and the same register contents as
+    Model(inorder=True), where every slot sees every earlier result, on the
+    kernel's own words in the original order."""
     for tr in _translated(rng, 60):
+        assert _state(cp.run_model(tr, masks=False)) == _state(_inorder_original(tr)), tr.name
         trace = []
         asm.check_rules(tr.words, trace=trace)
         b_seq = [tr.orig[pc] for _, pc, _, _ in trace if pc is not None and tr.orig[pc] is not None]

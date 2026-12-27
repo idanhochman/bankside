@@ -79,7 +79,7 @@ REASONS = {
     "early-read":       ("TOP-HAZ-1", "a read in or before the cycle an older write to the entry lands"),
     "late-read":        ("TOP-HAZ-1", "a read after a younger write to the entry has landed"),
     "bank-raw":         ("TOP-HAZ-6", "a column read fewer than 4 ANEMOS commands after a store to it"),
-    "nan-timeout":      ("TOP-FP-6", "ANEMOS doesn't finish: a NaN into MUL, MAD or an SRF_A operand of ADD"),
+    "nan-timeout":      ("TOP-FP-6", "ANEMOS doesn't finish: a NaN into MUL or MAD, read from an SRF, or in SRF_M[0]"),
 }
 
 
