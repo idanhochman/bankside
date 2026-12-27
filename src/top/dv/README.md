@@ -87,7 +87,8 @@ translator and the ANEMOS runner, are in the
   model doesn't predict the value read ([TOP-ARCH-9]), so the VER-1 comparison
   stops at that error.
 - **Broken programming rules.** A broken [TOP-HAZ-3], [TOP-HAZ-6],
-  [TOP-ISA-6], [TOP-ISA-7] or [TOP-IF-6] is also reported, but each has a
+  [TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-14], [TOP-IF-6] or [TOP-IF-13] (the
+  host's reset-first rule) is also reported, but each but [TOP-IF-13] has a
   defined outcome ([programming rules](../doc/programmers_guide.md#programming-rules)),
   which the model applies, and the VER-1 comparison goes on. A test that
   breaks a rule on purpose (VER-10) expects exactly the reports it provokes;
@@ -99,9 +100,11 @@ translator and the ANEMOS runner, are in the
   producer of one issued after it. Two slots with no reset cycle between
   them count as usual, even if a later reset removes them, and the break is
   reported in the cycle of the violating slot.
-- **Illegal instructions** ([TOP-ISA-2], including a JUMP outside
-  [TOP-ISA-14]) are not model errors: they are legal behaviour with a defined
-  outcome ([TOP-ISA-24]), compared like any other.
+- **Illegal instructions** ([TOP-ISA-2]) are not model errors: they are
+  legal behaviour with a defined outcome ([TOP-ISA-24]), compared like any
+  other. A JUMP outside [TOP-ISA-14] is illegal too, and its slot is
+  compared the same way; it also breaks that programming rule, so it makes
+  a [TOP-ISA-14] report (#115).
 
 ### ANEMOS kernel translation (VER-2)
 

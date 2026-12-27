@@ -168,7 +168,17 @@ def test_control_jump_broken(case):
         assert b.h.step().busy == 1                    # still in the loop
         b.h.reset()
         assert b.h.step().busy == 0                    # [TOP-IF-4], [TOP-IF-7]
-    assert b.reports == []
+    # The run-time rule reports (#115), as the guide's "JUMP rules: the
+    # text and the run" defines them: [TOP-ISA-14] in the slot of the
+    # illegal JUMP; [TOP-ISA-7] in each NOP 1 slot; [TOP-ISA-6] where a
+    # JUMP is resolved with loop_active = 1 that the other JUMP set. Case 8:
+    # the JUMP at PC 4 sets the loop in slots 5, 8, 11 and 14, and the JUMP
+    # at PC 2 resolves under it in slots 7, 10 and 13.
+    want = {6: [("TOP-ISA-14", 2)], 7: [("TOP-ISA-14", 3)],
+            8: [("TOP-ISA-6", 7), ("TOP-ISA-6", 10), ("TOP-ISA-6", 13)],
+            9: [("TOP-ISA-7", 3)]}[case]
+    slot_of = {x.cycle: k + 1 for k, x in enumerate(s)}
+    assert [(r.rule, slot_of[r.cycle]) for r in b.reports] == want
 
 
 def test_control_exit():
@@ -308,7 +318,9 @@ def test_illegal_classes(rng):
         # sticky through EXIT and a new run
         b.run(triggers(n))
         assert b.err_illegal() == 1
-        assert b.reports == []
+        # an out-of-range JUMP also breaks [TOP-ISA-14], once per run (#115)
+        want = ["TOP-ISA-14"] * 2 if cls.startswith("JUMP") else []
+        assert [r.rule for r in b.reports] == want, (cls, hex(w))
     illegal_in_loop()
     isa2_worked_case()
 

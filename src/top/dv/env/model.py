@@ -10,28 +10,45 @@ reset last of all ([TOP-IF-4]).
     out = model.step(CycleIn(rst_n=0))    # the first reset cycle
     out = model.step(CycleIn(trig_valid=1, trig_row=3, trig_col=5, ...))
 
-This file is #114's: the in-order stand-in (`inorder=True`, the only mode
-so far). Every slot runs its whole datapath (model_core.execute) in the
-cycle after its trigger, the cycle its bank data arrives in ([TOP-IF-2]),
-and its write takes effect at the end of that cycle. So each instruction
-sees the results of every earlier one: in-order execution, with no
-pipeline, no hazards and no [TOP-HAZ-3] or [TOP-HAZ-6] reports. Programs
-that keep every programming rule give the same results here as in the
-pipeline (#115), which adds the cycle-level mode under this same interface
-and keeps this one as `Model(inorder=True)`.
+Two modes under one interface:
 
-What is already cycle-exact here, because it doesn't depend on the
-pipeline: the slot rule ([TOP-IF-1]), `bank_rd` in the slot's cycle
-([TOP-IF-2]), `err_illegal` from the cycle after the illegal slot
-([TOP-ISA-24]), `busy` ([TOP-IF-7]), which configuration writes take
-effect ([TOP-IF-8], [TOP-IF-10]) and the debug read ([TOP-IF-11],
-[TOP-IF-12]). What isn't: the cycle of a register-file write and of
-`bank_wr` (here the cycle after the trigger; S5 is 4 cycles after it), and
-a reset with slots in flight (here a slot whose trigger was in the cycle
-before a reset cycle is dropped; the others have already executed).
+- `Model()` (`inorder=False`), the reference model, cycle level (#115). The
+  five stages of the theory of operation's Pipeline: S1 in the trigger's
+  cycle (model_core.plan_slot: fetch, JUMP, bank request), then one stage
+  per cycle, S2 (read_sources: register sources and bank data), S3
+  (mult_stage), S4 (add_stage; MAC's accumulator), S5 (result_write: the
+  register-file write or `bank_wr`). Every slot is an entry
+  ([TOP-PIPE-4]); every write is in S5, 4 cycles after the slot
+  ([TOP-PIPE-1]). Reads are write-through ([TOP-HAZ-1], [TOP-HAZ-2]), so a
+  read in cycle t sees exactly the writes whose S5 cycle is t or earlier,
+  which is [TOP-HAZ-5] when a rule is broken. A reset cycle lets its S5
+  entry write and removes every other entry ([TOP-IF-4]).
+- `Model(inorder=True)`, #114's stand-in: every slot runs its whole
+  datapath in the cycle after its trigger, so each slot sees the results
+  of every earlier one. The cycle level is checked against it on programs
+  that keep the rules (`test_random_inorder`).
+
+Reports, in the cycle of the violating slot or write, after which the
+model applies the rule's defined outcome and goes on predicting:
+
+- "unwritten-read" ([TOP-ARCH-5]): a program read of an entry whose
+  written flag is clear; `predicting` is False from then on.
+- "rule-break", the programming rules of the guide's "Programming rules":
+  [TOP-HAZ-3] and [TOP-HAZ-6] (cycle level only; slots counted since the
+  last reset, theory of operation "Counting slots across a reset", #125);
+  the run-time checks of [TOP-ISA-6] and [TOP-ISA-7] ("JUMP rules: the
+  text and the run", #145); [TOP-ISA-14] (a JUMP outside it, which runs as
+  [TOP-ISA-26]'s one-slot NOP); [TOP-IF-6] (a configuration write while
+  `busy` = 1 or `trig_valid` = 1, ignored by [TOP-IF-8]); and [TOP-IF-13]
+  (a trigger or a configuration write before the first reset has ended).
+
+`CycleOut.operand_reads` lists the operand values read in the cycle (S2
+sources and MAC's S4 accumulator), for checks that need operands, such as
+#119's NaN check.
 """
 from dataclasses import dataclass, field
 
+import fp16_lane as fp
 import model_core as mc
 
 
@@ -89,6 +106,25 @@ class Slot:
     loop_active: int
     loop_cnt: int
     nop_cnt: int
+    row: int = 0              # the slot's trigger address ([TOP-ARCH-6])
+    col: int = 0
+
+
+@dataclass(frozen=True)
+class OperandRead:
+    """Operand values an instruction read in one cycle. `stage` "S2": the
+    sources, in model_core.Op.srcs order (src0, src1, MAD's SRF_A addend),
+    a 256-bit int for a GRF entry or the bank column, a 16-bit int for an
+    SRF entry; "S4": MAC's accumulator, one 256-bit value. None for an entry
+    never written ([TOP-ARCH-9]: its value isn't known)."""
+    cycle: int
+    slot_cycle: int
+    pc: int
+    word: int
+    op: str                   # the instruction, as model_core.Op prints it
+    stage: str                # "S2" or "S4"
+    operands: tuple           # model_core.Operand per value: GRF_A[1], EVEN_BANK, ...
+    values: tuple
 
 
 @dataclass(frozen=True)
@@ -113,12 +149,55 @@ class CycleOut:
     slot: Slot | None = None
     reports: list = field(default_factory=list)
     predicting: bool = True             # False from an unwritten read on ([TOP-ARCH-9])
+    operand_reads: list = field(default_factory=list)
+    in_flight: tuple = ()               # (stage, slot PC) of the entries in S2 to S5 (trace only)
+
+
+@dataclass
+class _Entry:
+    """A pipeline entry ([TOP-PIPE-4]): the slot and what its stages have
+    computed so far. `plan.op` is None for a slot that writes nothing."""
+    slot_cycle: int
+    plan: mc.SlotPlan
+    row: int
+    col: int
+    vals: list | None = None              # after S2
+    prod: object = None                   # after S3
+    result: mc.Result | None = None       # after S4, written in S5
+
+
+@dataclass(frozen=True)
+class _Hist:
+    """One slot since the last reset, for [TOP-HAZ-3] and [TOP-HAZ-6]."""
+    cycle: int
+    pc: int | None
+    reg: tuple | None                     # (file, idx) its S5 writes
+    bank: tuple | None                    # (sel, row, col) it stores to
+
+
+class _WriteThrough:
+    """The register files as a read port sees them in a cycle: the entry the
+    write port writes in that cycle reads as the value being written
+    ([TOP-HAZ-1], [TOP-HAZ-2])."""
+
+    def __init__(self, rf, wr):
+        self.rf, self.wr = rf, wr
+
+    def get(self, f, i):
+        if self.wr is not None and self.wr.file == f and self.wr.idx == i:
+            return self.wr.data
+        return self.rf.get(f, i)
+
+
+# [TOP-HAZ-3]: no source read of an entry written fewer than 3 slots
+# earlier; [TOP-HAZ-6]: no bank read of a column stored fewer than 4 slots
+# earlier.
+HAZ3_SLOTS = 3
+HAZ6_SLOTS = 4
 
 
 class Model:
-    def __init__(self, inorder=True, masks=False):
-        if not inorder:
-            raise NotImplementedError("the cycle-level model is #115; use inorder=True")
+    def __init__(self, inorder=False, masks=False):
         if masks:
             raise NotImplementedError("lane masks are #119")
         self.inorder = inorder
@@ -126,20 +205,26 @@ class Model:
         self.started = False          # True from the edge ending the first reset cycle
         self.rf = mc.RegFiles()
         self.ctl = mc.Control()
-        self.pending = None           # (SlotPlan, row, col) issued last cycle, runs this cycle
-        self.issued = []              # cycles of the slots issued since the last reset ([TOP-IF-7])
         self.predicting = True
         self.reports = []
+        # in-order mode
+        self.pending = None           # _Entry issued last cycle, runs this cycle
+        self.issued = []              # cycles of the slots issued since the last reset ([TOP-IF-7])
+        # cycle level
+        self.pipe = [None] * 4        # the entries in S2, S3, S4, S5 during the cycle
+        self.hist = []                # the last slots since the last reset (_Hist)
 
     # -------------------------------------------------------------- helpers
 
     def _busy(self):
-        """[TOP-IF-7], from state held during the cycle: a slot issued in
-        one of the 4 cycles before (none of them a reset cycle: `issued` is
-        cleared at reset), NOP slots left, or loop_active."""
-        t = self.cycle
-        recent = any(t - 4 <= c <= t - 1 for c in self.issued)
-        return int(recent or self.ctl.nop_cnt != 0 or self.ctl.loop_active == 1)
+        """[TOP-IF-7], from state held during the cycle: an entry in S2 to
+        S5 (none survives a reset edge), NOP slots left, or loop_active."""
+        if self.inorder:
+            t = self.cycle
+            entry = any(t - 4 <= c <= t - 1 for c in self.issued)
+        else:
+            entry = any(e is not None for e in self.pipe)
+        return int(entry or self.ctl.nop_cnt != 0 or self.ctl.loop_active == 1)
 
     def _report(self, out, pc, kind, rule, detail):
         r = Report(self.cycle, pc, kind, rule, detail)
@@ -171,57 +256,186 @@ class Model:
         if not self.started:
             return self._step_before_reset(cin)
         out = CycleOut(defined=True, busy=self._busy(), err_illegal=self.ctl.err_illegal)
-
-        # The slot issued last cycle runs now, with the bank data of this
-        # cycle. In a reset cycle it is dropped (its entry would be in S2,
-        # which the reset removes, [TOP-IF-4]).
-        if self.pending is not None and cin.rst_n:
-            plan, row, col = self.pending
-            res, unwritten = mc.execute(plan.op, self.rf, cin.bank_rd_data)
-            for f, i in unwritten:
-                self._report(out, plan.pc, "unwritten-read", "TOP-ARCH-5",
-                             f"{plan.op} reads {f}[{i}], never written")
-            if res.bank_sel is not None:
-                out.bank_wr = BankWrite(res.bank_sel, row, col, res.value)
-            else:
-                out.rf_write = RfWrite(res.file, res.idx, res.value, "S5")
-        self.pending = None
-
-        # S1: a slot ([TOP-IF-1]).
-        plan = None
-        if cin.trig_valid and cin.rst_n:
-            plan = mc.plan_slot(self.ctl, self._crf(out, self.ctl.pc))
-            out.slot = Slot(self.cycle, plan.kind, plan.pc, plan.word, plan.jump_pc,
-                            plan.hold_pc, plan.next["pc"], plan.next["loop_active"],
-                            plan.next["loop_cnt"], plan.next["nop_cnt"])
-            if plan.kind == mc.OP:
-                if plan.op.bank_read is not None:
-                    out.bank_rd = BankRead(plan.op.bank_read, cin.trig_row, cin.trig_col)
-                self.pending = (plan, cin.trig_row, cin.trig_col)
-
-        # A configuration write takes effect only while idle ([TOP-IF-8],
-        # [TOP-IF-10]); with an S5 write in the same cycle it can't, since
-        # busy is 1 then.
-        if cin.cfg_wr_en and not out.busy and not cin.trig_valid:
-            tgt = self._cfg_target(cin)
-            if tgt is not None:
-                width = mc.FILE_SHAPE[tgt[0]][1]
-                out.rf_write = RfWrite(tgt[0], tgt[1], cin.cfg_wr_data & ((1 << width) - 1), "cfg")
-
+        if self.inorder:
+            self._datapath_inorder(out, cin)
+        else:
+            self._datapath_pipeline(out, cin)
+        entry = self._s1(out, cin)
+        self._cfg(out, cin)
         out.dbg_rd_data = self._dbg(cin, out.rf_write)
         out.predicting = self.predicting
 
         # The edge at the end of the cycle.
         if out.rf_write is not None:
             self.rf.set(out.rf_write.file, out.rf_write.idx, out.rf_write.data)
-        if plan is not None:
-            self.ctl.apply(plan)
-            self.issued.append(self.cycle)
-            self.issued = self.issued[-4:]
+        if entry is not None:
+            self.ctl.apply(entry.plan)
+            self.issued = (self.issued + [self.cycle])[-4:]
+        if self.inorder:
+            self.pending = entry if entry is not None and entry.plan.op is not None else None
+        else:
+            self.pipe = [entry] + self.pipe[:3]
         if not cin.rst_n:                       # reset last ([TOP-IF-4])
             self._reset_edge()
         self.cycle += 1
         return out
+
+    # S1 --------------------------------------------------------------------
+
+    def _s1(self, out, cin):
+        """S1: a slot ([TOP-IF-1]): the fetch and the JUMP (plan_slot), the
+        bank request ([TOP-IF-2]) and the run-time rule checks, all in the
+        trigger's cycle. Returns the new entry, or None."""
+        if not (cin.trig_valid and cin.rst_n):
+            return None
+        plan = mc.plan_slot(self.ctl, self._crf(out, self.ctl.pc))
+        row, col = cin.trig_row, cin.trig_col
+        out.slot = Slot(self.cycle, plan.kind, plan.pc, plan.word, plan.jump_pc, plan.hold_pc,
+                        plan.next["pc"], plan.next["loop_active"], plan.next["loop_cnt"],
+                        plan.next["nop_cnt"], row, col)
+        op = plan.op
+        if op is not None and op.bank_read is not None:
+            out.bank_rd = BankRead(op.bank_read, row, col)
+        self._jump_rules(out, plan)
+        if not self.inorder:
+            self._hazard_rules(out, plan, row, col)
+        return _Entry(self.cycle, plan, row, col)
+
+    def _jump_rules(self, out, plan):
+        """The run-time checks of the guide's "JUMP rules: the text and the
+        run", and [TOP-ISA-14]."""
+        if (plan.jump_pc is not None and plan.jump_from_active == 1
+                and plan.jump_pc != self.ctl.loop_set_pc):
+            self._report(out, plan.jump_pc, "rule-break", "TOP-ISA-6",
+                         f"JUMP at PC {plan.jump_pc} resolved inside the loop set by the JUMP at "
+                         f"PC {self.ctl.loop_set_pc}")
+        if plan.kind == mc.HOLD:
+            self._report(out, plan.jump_pc, "rule-break", "TOP-ISA-7",
+                         f"the JUMP at PC {plan.jump_pc} leads to the JUMP at PC {plan.hold_pc}: "
+                         "NOP 1 ([TOP-ISA-27])")
+        if plan.kind == mc.ILLJ:
+            self._report(out, plan.pc, "rule-break", "TOP-ISA-14",
+                         f"JUMP at PC {plan.pc} with IMM0 = {mc.isa.get(plan.word, 'control', 'imm0')}"
+                         " ([TOP-ISA-26]: a one-slot NOP)")
+
+    def _hazard_rules(self, out, plan, row, col):
+        """[TOP-HAZ-3] and [TOP-HAZ-6], counted in slots since the last
+        reset (#125), reported in the consumer's slot cycle. Then the slot
+        joins the history."""
+        op = plan.op
+        if op is not None:
+            regs, bank = [], []
+            for k, h in enumerate(reversed(self.hist), start=1):
+                if k < HAZ3_SLOTS and h.reg is not None and h.reg in op.reads:
+                    regs.append(f"{h.reg[0]}[{h.reg[1]}] written by PC {h.pc}, {k} slot(s) earlier")
+                if (k < HAZ6_SLOTS and h.bank is not None and op.bank_read is not None
+                        and h.bank == (op.bank_read, row, col)):
+                    bank.append(f"bank {h.bank[0]} row {row} col {col} stored by PC {h.pc}, "
+                                f"{k} slot(s) earlier")
+            if regs:
+                self._report(out, plan.pc, "rule-break", "TOP-HAZ-3", f"{op}: " + "; ".join(regs))
+            if bank:
+                self._report(out, plan.pc, "rule-break", "TOP-HAZ-6", f"{op}: " + "; ".join(bank))
+        reg = bnk = None
+        if op is not None:
+            if op.bank_write is not None:
+                bnk = (op.bank_write, row, col)
+            else:
+                reg = (op.dst.name, op.dst.idx)
+        self.hist = (self.hist + [_Hist(self.cycle, plan.pc, reg, bnk)])[-(HAZ6_SLOTS - 1):]
+
+    # S2 to S5 --------------------------------------------------------------
+
+    def _s2(self, out, e, port, bank_data, removed=False):
+        op = e.plan.op
+        if removed and bank_data is None and op.bank_read is not None:
+            return                      # removed at this edge; a bench may drive no data then
+        vals, unwritten = mc.read_sources(op, port, bank_data)
+        for f, i in [] if removed else unwritten:
+            self._report(out, e.plan.pc, "unwritten-read", "TOP-ARCH-5",
+                         f"{op} reads {f}[{i}], never written")
+        raw = tuple(bank_data if s.kind == "bank" else port.get(s.name, s.idx) for s in op.srcs)
+        out.operand_reads.append(OperandRead(self.cycle, e.slot_cycle, e.plan.pc, op.word, str(op),
+                                             "S2", op.srcs, raw))
+        e.vals = vals
+
+    def _s4(self, out, e, port, removed=False):
+        op = e.plan.op
+        acc = None
+        if op.acc is not None:
+            a = port.get(*op.acc)
+            out.operand_reads.append(OperandRead(self.cycle, e.slot_cycle, e.plan.pc, op.word,
+                                                 str(op), "S4", (mc.Operand(*op.acc),), (a,)))
+            if a is None and not removed:
+                self._report(out, e.plan.pc, "unwritten-read", "TOP-ARCH-5",
+                             f"{op} reads {op.acc[0]}[{op.acc[1]}], never written")
+            if a is None:
+                a = 0
+            acc = fp.lanes(a)
+        e.result = mc.result_write(op, mc.add_stage(op, e.vals, e.prod, acc))
+
+    def _s5(self, out, e):
+        res = e.result
+        if res.bank_sel is not None:
+            out.bank_wr = BankWrite(res.bank_sel, e.row, e.col, res.value)
+        else:
+            out.rf_write = RfWrite(res.file, res.idx, res.value, "S5")
+
+    def _datapath_pipeline(self, out, cin):
+        """S5, then S4, S3, S2 of the entries in flight, from the state held
+        during the cycle. S5's write is what every read port sees through
+        write-through. In a reset cycle the S5 entry still writes; the
+        entries in S2 to S4 still read (case J of the theory of operation)
+        but are removed at the edge, so nothing they compute reaches an
+        output and a read of an entry never written there is not reported
+        ([TOP-IF-4], "Counting slots across a reset")."""
+        out.in_flight = tuple((f"S{k + 2}", e.plan.pc if e.plan.pc is not None else e.plan.hold_pc)
+                              for k, e in enumerate(self.pipe) if e is not None)
+        e2, e3, e4, e5 = self.pipe
+        if e5 is not None and e5.plan.op is not None:
+            self._s5(out, e5)
+        removed = not cin.rst_n
+        port = _WriteThrough(self.rf, out.rf_write)
+        if e4 is not None and e4.plan.op is not None:
+            self._s4(out, e4, port, removed)
+        if e3 is not None and e3.plan.op is not None:
+            e3.prod = mc.mult_stage(e3.plan.op, e3.vals)
+        if e2 is not None and e2.plan.op is not None:
+            self._s2(out, e2, port, cin.bank_rd_data, removed)
+
+    def _datapath_inorder(self, out, cin):
+        """#114's stand-in: the slot issued last cycle runs S2 to S5 now,
+        with the bank data of this cycle, against the register files as
+        they are. In a reset cycle it is dropped."""
+        e = self.pending
+        self.pending = None
+        if e is None or not cin.rst_n:
+            return
+        port = _WriteThrough(self.rf, None)
+        self._s2(out, e, port, cin.bank_rd_data)
+        e.prod = mc.mult_stage(e.plan.op, e.vals)
+        self._s4(out, e, port)
+        self._s5(out, e)
+
+    # the ports ---------------------------------------------------------------
+
+    def _cfg(self, out, cin):
+        """A configuration write takes effect only while idle ([TOP-IF-8],
+        [TOP-IF-10]); one that breaks [TOP-IF-6] is ignored and reported.
+        It never meets an S5 write: busy is 1 in every cycle with an entry
+        in S5."""
+        if not cin.cfg_wr_en:
+            return
+        if out.busy or cin.trig_valid:
+            why = "busy = 1" if out.busy else "trig_valid = 1"
+            self._report(out, None, "rule-break", "TOP-IF-6",
+                         f"configuration write (sel {cin.cfg_wr_sel}, idx {cin.cfg_wr_idx}) "
+                         f"while {why}: ignored ([TOP-IF-8])")
+            return
+        tgt = self._cfg_target(cin)
+        if tgt is not None:
+            width = mc.FILE_SHAPE[tgt[0]][1]
+            out.rf_write = RfWrite(tgt[0], tgt[1], cin.cfg_wr_data & ((1 << width) - 1), "cfg")
 
     def _dbg(self, cin, wr):
         """[TOP-IF-11], [TOP-IF-12]: combinational, write-through,
@@ -236,17 +450,29 @@ class Model:
 
     def _reset_edge(self):
         """[TOP-IF-4]: control state cleared, slots in flight removed; the
-        register files keep their contents and flags ([TOP-ARCH-5])."""
+        register files keep their contents and flags ([TOP-ARCH-5]). The
+        hazard slot count starts again (#125)."""
         self.ctl.reset()
         self.pending = None
         self.issued = []
+        self.pipe = [None] * 4
+        self.hist = []
 
     def _step_before_reset(self, cin):
         """[TOP-IF-13]: nothing is predicted up to and including the first
         cycle with rst_n = 0; the model starts at the edge that ends it,
         every written flag clear. bank_rd_en is 0 in a cycle with
-        trig_valid = 0 or rst_n = 0 (item 4); otherwise not predicted."""
+        trig_valid = 0 or rst_n = 0 (item 4); otherwise not predicted. A
+        trigger (outside a reset cycle, where it is ignored by [TOP-IF-1])
+        or a configuration write in these cycles breaks the host rule of
+        item 5 and is reported."""
         out = CycleOut(defined=False, predicting=False)
+        if cin.trig_valid and cin.rst_n:
+            self._report(out, None, "rule-break", "TOP-IF-13",
+                         "trigger before the first reset has ended")
+        if cin.cfg_wr_en:
+            self._report(out, None, "rule-break", "TOP-IF-13",
+                         "configuration write before the first reset has ended")
         if not cin.rst_n:
             self.started = True
             self._reset_edge()
