@@ -31,7 +31,7 @@ pytestmark = [pytest.mark.anemos, pytest.mark.skipif(not OK, reason=WHY)]
 TIMEOUT = 5.0             # seconds; the directed kernels take well under 1 s on ANEMOS
 
 SUMMARY = {"report": at.Exclusions(), "agree": 0, "masked": 0, "masked_differ": 0, "nan": 0, "zero": 0,
-           "writes": 0}
+           "writes": 0, "rows": []}
 
 
 def _run(name, rng):
@@ -40,8 +40,15 @@ def _run(name, rng):
     tr = at.translate(k, rng)
     SUMMARY["report"].add_translation(tr)
     if not tr.ok:
+        SUMMARY["rows"].append((name, d.group, "not translated", "; ".join(r.key for r in tr.reasons)))
         return d, k, tr, None
     res = cp.vs_anemos(tr, timeout=TIMEOUT)
+    if res.cmp is not None:
+        c = res.cmp
+        SUMMARY["rows"].append((name, d.group, res.status, f"{c.writes} writes, {c.masked_lanes} marked "
+                                f"({c.masked_differ} differ), {c.nan_lanes} NaN, {c.zero_sign_lanes} zero"))
+    else:
+        SUMMARY["rows"].append((name, d.group, res.status, res.reason.detail if res.reason else res.message))
     if res.status == "excluded":
         SUMMARY["report"].add(tr.name, res.reason)
     if res.cmp is not None:
@@ -132,5 +139,7 @@ def summary_text(s):
              f"bank writes compared: {s['writes']}; marked lanes: {s['masked']} "
              f"(of them {s['masked_differ']} differ); lanes equal as NaNs only: {s['nan']}; "
              f"as zeros only (0x0000 against 0x8000): {s['zero']}",
-             rep.text()]
+             "per kernel:"]
+    lines += [f"  {n:20s} {g:8s} {st:14s} {what}" for n, g, st, what in s["rows"]]
+    lines.append(rep.text())
     return "\n".join(lines)
