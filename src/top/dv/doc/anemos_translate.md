@@ -394,8 +394,8 @@ Each is **[bankside]**, DV's own.
 
 ## Requirements
 
-The unit tests check the DV code's side of these rules, as the
-[unit testplan](../unit_testplan.md#requirement-coverage) maps them:
+The unit tests check the DV code's side of these rules, as
+[testplan.yaml](../testplan.yaml) maps them:
 [TOP-ISA-1], [TOP-ISA-2], [TOP-ISA-4], [TOP-ISA-6], [TOP-ISA-7],
 [TOP-ISA-9], [TOP-ISA-10], [TOP-ISA-12], [TOP-ISA-13], [TOP-ISA-14],
 [TOP-ISA-16], [TOP-ISA-19], [TOP-ISA-20], [TOP-ISA-23], [TOP-ISA-25],

@@ -1,8 +1,8 @@
 # bankside CI. Owner: DV (#95).
 #
-# On every PR: the unit tests of the DV code (plain pytest, #113), lint of
-# every module with RTL, every module's `sanity` suite at
-# one fixed seed, and the system testplan check. All simulation goes through
+# On every PR: the system testplan check (#120), the unit tests of the DV
+# code (plain pytest, #113), lint of every module with RTL, and every
+# module's `sanity` suite at one fixed seed. All simulation goes through
 # the pinned wrapper src/common/util/opendv, so CI uses the same opendv image
 # (Verilator, cocotb) as every local run.
 #
@@ -32,14 +32,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # stdlib only: check_testplan.py imports re, sys and pathlib, so nothing
-      # from requirements-dev.txt is installed. 3.12 is the local .venv's.
+      # 3.12 is the local .venv's.
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
-      - name: System testplan check
-        run: python src/top/dv/check_testplan.py
 
       # Unit tests of src/top/dv/env/ (#113): plain pytest, not opendv (#108),
       # on the setup-python above, not a .venv. The whole requirements-dev.txt
@@ -47,6 +43,12 @@ jobs:
       # need its NumPy too. No pip cache: caching is decided later.
       - name: Install requirements-dev.txt
         run: python -m pip install -r requirements-dev.txt
+
+      # The machine-readable testplan (#120): every spec ID mapped, every
+      # written test present in the code, the README table up to date. Needs
+      # PyYAML, so it runs after the install; it reads files only (no opendv).
+      - name: System testplan check
+        run: python src/top/dv/check_testplan.py
 
       - name: Unit tests (seed 1)
         run: python -m pytest src/top/dv/unit --seed 1

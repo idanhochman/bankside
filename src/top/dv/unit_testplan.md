@@ -484,7 +484,7 @@ distinct values per lane so that a wrong lane or a missing broadcast shows.
 | `test_mov_relu_pairs` | the same 20 with R = 1, ReLU after lane 0 is selected for GRF → SRF (lane 0 negative with the others positive, and the reverse) | [TOP-ISA-30], [TOP-FP-8] |
 | `test_fill_pairs` | the four bank load and store pairs, R = 0 and R = 1 alike | [TOP-ISA-16] |
 | `test_relu_exhaustive` | all 65536 patterns through `MOV(RELU)` (GRF, bank and SRF destinations), against the sign-bit oracle | [TOP-FP-8] |
-| `test_copy_bits_exhaustive` | all 65536 patterns, the 2046 NaNs among them, through MOV with R = 0 (GRF → GRF, load, store, GRF → SRF, SRF → GRF, SRF → SRF) and FILL (R = 0 and 1): unchanged, never 0x7E00 | [TOP-FP-9] |
+| `test_copy_bits_exhaustive` | all 65536 patterns, the 2046 NaNs among them, through MOV with R = 0 (GRF → GRF, load, store, GRF → SRF, SRF → GRF, SRF → SRF) and FILL (R = 0 and 1): unchanged, never 0x7E00 | [TOP-FP-9], [TOP-ISA-16] |
 | `test_add` | every legal (dst, src0, src1) of ADD, against `a + b` | [TOP-ISA-17], [TOP-FP-2] |
 | `test_mul` | every legal combination of MUL, against `a * b` | [TOP-ISA-18], [TOP-FP-2] |
 | `test_mad` | every legal combination of MAD, SRC1# 1 to 7 with a bank src1, distinct SRF_A entries, against `(a * b) + c` | [TOP-ISA-19], [TOP-ISA-20], [TOP-ISA-22], [TOP-FP-3] |
@@ -502,10 +502,10 @@ distinct values per lane so that a wrong lane or a missing broadcast shows.
 | Test | What it checks | IDs |
 |---|---|---|
 | `test_ignored_fields` | random legal instructions with random values in every ignored field (unused bits, a bank operand's index, SRC2 of ADD, MUL and MAC, IMM1 of NOP, IMM0 and IMM1 of EXIT, R of FILL) give the results of the assembled word, `err_illegal` = 0 | [TOP-ISA-1], [TOP-ISA-9], [TOP-ISA-10], [TOP-ISA-16], [TOP-ISA-25] |
-| `test_illegal_classes` | each class of [VER-8] (reserved opcode, reserved operand code in a used field, combination outside `legal`, A = 1, MAD SRC2 ≠ SRF_A in all 7 values, JUMP IMM0 out of range at several PCs, every JUMP at PC 0, an out-of-range JUMP held over from another JUMP): one slot, no write, no bank access, loop state and NOP counter unchanged (also inside a loop body), PC + 1, `err_illegal` set and sticky | [TOP-ISA-2], [TOP-ISA-23], [TOP-ISA-24], [TOP-ISA-26] |
+| `test_illegal_classes` | each class of [VER-8] (reserved opcode, reserved operand code in a used field, combination outside `legal`, A = 1, MAD SRC2 ≠ SRF_A in all 7 values, JUMP IMM0 out of range at several PCs, every JUMP at PC 0, an out-of-range JUMP held over from another JUMP): one slot, no write, no bank access, loop state and NOP counter unchanged (also inside a loop body), PC + 1, `err_illegal` set and sticky | [TOP-ISA-2], [TOP-ISA-23], [TOP-ISA-24], [TOP-ISA-26], [TOP-ISA-14] |
 | `test_control_nop` | NOP 0, 1, 2 and 255: the next instruction issues on the trigger after the last NOP slot; `NOP 0` takes one slot | [TOP-ISA-12], [TOP-PIPE-3] |
 | `test_control_jump_table` | each row of the loop-state table; IMM1 = 0 (body once, state stays clear, a later JUMP starts its own loop), 1 and 2047; the body runs IMM1 + 1 times; the JUMP takes no slot; IMM0 = PC and IMM0 = 1; the guide's `JUMP -1, 2` trace, read from the text | [TOP-ISA-3], [TOP-ISA-4], [TOP-ISA-13], [TOP-ISA-14], [TOP-ARCH-10] |
-| `test_control_jump_broken` | the guide's cases 6 to 9, slot by slot against the bankside columns of its tables (case 8 run for 14 slots, then reset) | [TOP-ISA-26], [TOP-ISA-27], [TOP-ISA-28], [TOP-ISA-6], [TOP-ISA-7] |
+| `test_control_jump_broken` | the guide's cases 6 to 9, slot by slot against the bankside columns of its tables (case 8 run for 14 slots, then reset) | [TOP-ISA-26], [TOP-ISA-27], [TOP-ISA-28], [TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-14] |
 | `test_control_exit` | EXIT then a new run from CRF[0]; EXIT inside a loop body leaves the next run's loop state clear | [TOP-ISA-5] |
 | `test_pc_wrap` | a 32-word program with no EXIT goes from PC 31 to 0 | [TOP-ISA-8] |
 | `test_written_flags` | an S2 read, a MAC accumulator read and an executed CRF entry never written each make one `unwritten-read` report and stop predicting; a debug read of one doesn't; a configuration write and an S5 write set the flag; reset clears none | [TOP-ARCH-5], [TOP-ARCH-9] |
@@ -534,7 +534,7 @@ distinct values per lane so that a wrong lane or a missing broadcast shows.
 | `test_reset_in_flight` | reset with entries in S2 to S5, inside a loop and inside a multi-cycle NOP: the S5 entry writes (a register file, and a bank in a variant), the others don't; control state cleared, register files kept | [TOP-IF-4], [TOP-IF-3], [TOP-ARCH-5], [TOP-PIPE-4] |
 | `test_trigger_in_reset` | a trigger in a reset cycle, also two in a row, with a bank source and with an illegal word at the PC: `bank_rd` None, no entry, `err_illegal` 0, the next slot fetches CRF[0] | [TOP-IF-1], [TOP-IF-2], [TOP-IF-4] |
 | `test_cfg_writes` | every select 0 to 7 × index 0 to 31 while idle: `cfg_wr_data[W−1:0]` written, bits above *W* ignored; selects 4 to 6 and indices 8 to 31 of a GRF or SRF change nothing (not modulo 8); the written flag set only by a write that takes effect | [TOP-IF-5], [TOP-IF-9], [TOP-IF-10], [TOP-ARCH-4] |
-| `test_cfg_ignored` | writes in cycles with `busy` = 1 or `trig_valid` = 1, every select: ignored; the *c* + 2, *c* + 4, *c* + 5 case; an S5 write to the same entry in the same cycle goes ahead; the first trigger's cycle; one `TOP-IF-6` report each | [TOP-IF-8], [TOP-IF-6] |
+| `test_cfg_ignored` | writes in cycles with `busy` = 1 or `trig_valid` = 1, every select: ignored; the *c* + 2, *c* + 4, *c* + 5 case; an S5 write to the same entry in the same cycle goes ahead; the first trigger's cycle; one `TOP-IF-6` report each | [TOP-IF-8], [TOP-IF-6], [TOP-ARCH-4] |
 | `test_dbg_reads` | every select and index: zero-extended above *W*, 0 for an unused select or index; the value being written in the cycle of an S5 write and of a configuration write that takes effect, not of an ignored one; None for an entry never written | [TOP-IF-11], [TOP-IF-12], [TOP-IF-9], [TOP-HAZ-1] |
 | `test_first_reset` | `defined` False up to and including the first reset cycle (a late first reset after 0 to 8 cycles, with and without a trigger in it), one `TOP-IF-13` report per trigger or configuration write before it; then `busy` 0, `err_illegal` 0, no `bank_wr`, a configuration write takes effect, a trigger fetches CRF[0]; flags start clear | [TOP-IF-13], [TOP-ARCH-9], [TOP-ARCH-5] |
 | `test_bank_ports` | `bank_rd` in the S1 cycle with the trigger's address and the bank named; `bank_wr` in the S5 cycle with the store's own trigger's address, with other columns on later triggers and with no trigger in the S5 cycle | [TOP-ARCH-6], [TOP-ARCH-8], [TOP-IF-2], [TOP-IF-3] |
@@ -650,102 +650,31 @@ session; two sessions at once would share them.
 
 ## Requirement coverage
 
-Every `[TOP-...]` ID of the spec, with the unit tests above that check the
-DV code's side of it, or why there are none. These tests check the
-assembler, the model and the translator, not the RTL: the RTL's side is the
-system testplan's [Requirement coverage](README.md#requirement-coverage).
-The tests not named here check the DV code itself and no rule of the
-spec: `test_oracle_independent`, `test_tr_never_silent`,
-`test_compare_masked`, `test_masks_off`, `test_anemos_summary`,
-`test_runner_nop_exit`, `test_runner_store`; and `test_anemos_instr`,
+The per-ID mapping is in the system testplan's machine-readable file,
+[testplan.yaml](testplan.yaml) (#120): under each `[TOP-...]` ID, its
+`written` list names these unit tests as `unit/<file>::<function>`, next to
+the RTL tests, written or planned, and the reason where a part of the rule
+is uncovered. The README shows it as a table
+([Requirement coverage](README.md#requirement-coverage)). The rows above
+are the other direction, test by test, and
+[check_testplan.py](check_testplan.py) keeps the two equal: the unit tests
+listed under an ID are exactly those whose row above names that ID, and
+every unit test in `unit/` has a row. These tests check the assembler, the
+model, the translator and the ANEMOS comparison, not the RTL.
+
+The tests whose row names no `[TOP-...]` ID check the DV code itself:
+`test_oracle_independent`, `test_asm_errors_length`, `test_tr_never_silent`,
+`test_tr_report_counts`, `test_compare_masked`, `test_masks_off`,
+`test_anemos_summary`, `test_runner_nop_exit`, `test_runner_store`,
+`test_runner_catches_wrong_prediction`; and `test_anemos_instr`,
 `test_anemos_vectors` and `test_anemos_excluded` are [VER-2] itself.
 
-| ID | Rule | Unit tests | Not here, and why |
-|---|---|---|---|
-| [TOP-ARCH-1] | one bank pair, one bank per instruction | `test_legality_exhaustive` | |
-| [TOP-ARCH-2] | 16 FP16 lanes | `test_lane_numbering`, every per-instruction test | |
-| [TOP-ARCH-3] | one instruction per cycle | `test_random_inorder` (a slot in every cycle) | the 300 MHz target is a PPA result |
-| [TOP-ARCH-4] | one write port per file | `test_timing_one_instruction`, `test_cfg_writes`, `test_cfg_ignored` | |
-| [TOP-ARCH-5] | register files not reset; written flags | `test_written_flags`, `test_reset_in_flight`, `test_first_reset` | |
-| [TOP-ARCH-6] | bank address from the trigger | `test_bank_ports`, `test_tr_streams` | |
-| [TOP-ARCH-7] | at most one bank operand | `test_legal_counts`, `test_legality_exhaustive`, `test_asm_errors` | |
-| [TOP-ARCH-8] | bank writes in S5, own trigger's address | `test_bank_ports`, `test_timing_one_instruction` | |
-| [TOP-ARCH-9] | power-up value of an entry never written | `test_written_flags`, `test_first_reset` (the model doesn't predict it and stops) | the value itself is the RTL's: VER-15 (M4) |
-| [TOP-ARCH-10] | read ports | `test_three_grfb_ports`, `test_control_jump_table` (zero-slot JUMP), `test_tr_exclusions` (GRF_B window) | the port count is RTL structure |
-| [TOP-ARCH-11] | the rising edge; "end of cycle *t*" | `test_hazard_cases` (each update in the cycle after its edge) | the RTL's clocking is VER-17 |
-| [TOP-PIPE-1] | five stages, every write in S5, in order | `test_timing_one_instruction`, `test_random_inorder`, `test_tr_exclusions`, `test_tr_preserves_meaning` | |
-| [TOP-PIPE-2] | bubbles | `test_every_slot_entry`, `test_random_inorder` | |
-| [TOP-PIPE-3] | NOP and JUMP slots | `test_control_nop` | |
-| [TOP-PIPE-4] | every slot one entry | `test_every_slot_entry`, `test_busy_cases`, `test_reset_in_flight` | |
-| [TOP-HAZ-1] | write-through | `test_hazard_cases`, `test_hazard_sweep`, `test_dbg_reads` | |
-| [TOP-HAZ-2] | accumulator bypass | `test_hazard_cases` (case D), `test_hazard_sweep` | |
-| [TOP-HAZ-3] | 2 slots between producer and consumer | `test_rule_haz3_distance`, `test_rule_haz3_paths`, `test_rule_waivers`, `test_hazard_sweep`, `test_hazard_cases`, `test_haz5_broken`, `test_rule_reports`, `test_tr_nop_insertion`, `test_hazard_reset_count`, `test_hazard_reset_cases` | counted only between resets (#125) |
-| [TOP-HAZ-4] | MAC accumulator exempt | `test_rule_haz4_exempt`, `test_hazard_cases`, `test_mac` | |
-| [TOP-HAZ-5] | outcome of a broken [TOP-HAZ-3] | `test_haz5_broken`, `test_hazard_reset_count` | |
-| [TOP-HAZ-6] | 3 slots between a store and a read of its column | `test_bank_hazards`, `test_bank_hazard_cases`, `test_rule_reports`, `test_tr_nop_insertion`, `test_tr_exclusions`, `test_hazard_reset_count`, `test_hazard_reset_bank_cases` | not in the assembler: it depends on addresses; counted only between resets (#125) |
-| [TOP-HAZ-7] | outcome of a broken [TOP-HAZ-6] | `test_bank_hazard_cases` (case F), `test_bank_hazards` (case G), `test_hazard_reset_count` | |
-| [TOP-FP-1] | binary16 | `test_fp_classes` | |
-| [TOP-FP-2] | correctly rounded, RNE | `test_add`, `test_mul`, `test_fp_classes` | |
-| [TOP-FP-3] | MAC and MAD unfused | `test_mad`, `test_mac`, `test_unfused_witness`, `test_guide_kernels` | |
-| [TOP-FP-4] | subnormals, overflow | `test_fp_classes` | |
-| [TOP-FP-5] | IEEE special cases | `test_fp_classes`, `test_compare_nan_class` (±0 equal on bank writes) | |
-| [TOP-FP-6] | canonical NaN 0x7E00 | `test_nan_canonical`, `test_compare_nan_class`, `test_nan_check`, `test_anemos_nan` | |
-| [TOP-FP-7] | no exception flags | none | the model keeps no flags and the unit has no port for them: nothing to test |
-| [TOP-FP-8] | ReLU on the sign bit | `test_relu_exhaustive`, `test_mov_relu_pairs`, `test_guide_kernels`, `test_mask_relu_input`, `test_anemos_masked` | |
-| [TOP-FP-9] | MOV and FILL copy bits | `test_copy_bits_exhaustive`, `test_mov_pairs` | |
-| [TOP-ISA-1] | unused bits; the assembler writes 0, GRF_B in MAC's SRC2 | `test_isa_formats`, `test_asm_guide_syntax`, `test_asm_guide_words`, `test_tr_guide_words`, `test_asm_zero_fill`, `test_asm_mac_src2`, `test_asm_roundtrip`, `test_ignored_fields`, `test_tr_fields`, `test_tr_assembler_form` | |
-| [TOP-ISA-2] | illegal instructions | `test_isa_codes`, `test_legality_exhaustive`, `test_asm_guide_words`, `test_asm_errors`, `test_illegal_classes`, `test_tr_exclusions` | |
-| [TOP-ISA-3] | loop state | `test_control_jump_table`, `test_guide_kernels` | |
-| [TOP-ISA-4] | JUMP takes no slot | `test_control_jump_table`, `test_every_slot_entry`, `test_rule_haz3_paths`, `test_tr_streams`, `test_runner_jump_commands` | |
-| [TOP-ISA-5] | EXIT | `test_control_exit`, `test_exit_loop_cleared` (cases G and H of #155: the clear seen) | |
-| [TOP-ISA-6] | one loop at a time | `test_rule_jumps`, `test_rule_jump_text_rules`, `test_rule_jump_rules_model`, `test_rule_guide_programs`, `test_control_jump_broken`, `test_rule_reports`, `test_tr_exclusions` | |
-| [TOP-ISA-7] | no JUMP at a JUMP's target or after a JUMP | `test_rule_jumps`, `test_rule_jump_text_rules`, `test_rule_jump_rules_model`, `test_rule_guide_programs`, `test_control_jump_broken`, `test_rule_reports`, `test_tr_jump_recompute` | |
-| [TOP-ISA-8] | PC wrap | `test_pc_wrap` | |
-| [TOP-ISA-9] | a bank operand's index ignored | `test_asm_zero_fill`, `test_ignored_fields`, `test_tr_bank_index` | |
-| [TOP-ISA-10] | only MAD uses SRC2 | `test_legality_exhaustive`, `test_asm_mac_src2`, `test_ignored_fields`, `test_tr_src2` | |
-| [TOP-ISA-11] | SRF broadcast | `test_srf_broadcast`, `test_mov_pairs`, `test_mask_travels` | |
-| [TOP-ISA-12] | NOP slots, IMM0 = 0 as 1 | `test_control_nop`, `test_rule_haz3_paths`, `test_busy_cases`, `test_tr_streams`, `test_runner_nop_cycles` | |
-| [TOP-ISA-13] | IMM1 = 0 never taken | `test_control_jump_table`, `test_rule_haz3_paths`, `test_rule_jump_text_rules`, `test_tr_exclusions` | |
-| [TOP-ISA-14] | JUMP IMM0 between 1 and its PC | `test_jump_legality_by_pc`, `test_rule_jumps`, `test_rule_jump_text_rules`, `test_rule_jump_rules_model`, `test_control_jump_table`, `test_control_jump_broken`, `test_illegal_classes`, `test_rule_reports`, `test_tr_jump_recompute` | |
-| [TOP-ISA-15] | MOV | `test_mov_pairs`, `test_asm_errors` | |
-| [TOP-ISA-16] | FILL | `test_fill_pairs`, `test_copy_bits_exhaustive`, `test_asm_zero_fill`, `test_ignored_fields`, `test_tr_exclusions` | |
-| [TOP-ISA-17] | ADD | `test_add`, `test_asm_errors` | |
-| [TOP-ISA-18] | MUL | `test_mul`, `test_asm_errors` | |
-| [TOP-ISA-19] | MAD | `test_mad`, `test_tr_exclusions` (the ANEMOS bug) | |
-| [TOP-ISA-20] | MAD's addend index is SRC1# | `test_asm_mad_index`, `test_mad`, `test_tr_bank_index` | |
-| [TOP-ISA-21] | MAC | `test_mac`, `test_asm_errors` | |
-| [TOP-ISA-22] | the 16 source pairs of MAC and MAD | `test_legal_counts`, `test_mad`, `test_mac` | |
-| [TOP-ISA-23] | MAD's SRC2 must be SRF_A | `test_legality_exhaustive`, `test_asm_guide_words`, `test_asm_errors`, `test_illegal_classes`, `test_tr_src2`, `test_tr_exclusions` | |
-| [TOP-ISA-24] | the illegal outcome; `err_illegal` timing | `test_illegal_classes`, `test_err_illegal_timing` | |
-| [TOP-ISA-25] | ignored IMM fields never illegal | `test_control_ignored_fields`, `test_ignored_fields`, `test_asm_raw_and_fields`, `test_tr_control_imms` | |
-| [TOP-ISA-26] | JUMP IMM0 out of range is illegal | `test_jump_legality_by_pc`, `test_illegal_classes`, `test_control_jump_broken` | |
-| [TOP-ISA-27] | a JUMP reached from a JUMP waits one slot | `test_control_jump_broken`, `test_every_slot_entry`, `test_err_illegal_timing` | |
-| [TOP-ISA-28] | one loop state for every JUMP | `test_control_jump_broken` (case 8) | |
-| [TOP-ISA-29] | lanes; GRF → SRF takes lane 0 | `test_lane_numbering`, `test_mov_pairs`, `test_mask_relu_srf_bank`, `test_mask_travels` | |
-| [TOP-ISA-30] | R on every MOV pair | `test_mov_relu_pairs`, `test_mask_relu_srf_bank`, `test_anemos_masked` | |
-| [TOP-IF-1] | one slot per trigger outside reset | `test_trigger_in_reset`, `test_every_slot_entry` | |
-| [TOP-IF-2] | bank read timing; none in a reset cycle | `test_bank_ports`, `test_trigger_in_reset`, `test_bank_model` | |
-| [TOP-IF-3] | bank write timing; write first on the same edge | `test_bank_hazards`, `test_bank_ports`, `test_reset_in_flight`, `test_bank_model` | |
-| [TOP-IF-4] | reset wins at its edge | `test_reset_in_flight`, `test_trigger_in_reset`, `test_err_illegal_timing`, `test_hazard_reset_count`, `test_hazard_reset_cases`, `test_hazard_reset_bank_cases`, `test_busy_loop_and_stop` | |
-| [TOP-IF-5] | configuration write timing | `test_cfg_writes` | |
-| [TOP-IF-6] | host writes only while idle | `test_rule_reports`, `test_cfg_ignored`, `test_busy_cases`, `test_exit_loop_cleared` | |
-| [TOP-IF-7] | `busy` | `test_busy_cases`, `test_busy_loop_and_stop`, `test_busy_falling_edge`, `test_every_slot_entry`, `test_exit_loop_cleared` | |
-| [TOP-IF-8] | a write breaking [TOP-IF-6] is ignored | `test_cfg_ignored`, `test_busy_cases` | |
-| [TOP-IF-9] | select codes | `test_cfg_writes`, `test_dbg_reads` | |
-| [TOP-IF-10] | which configuration writes take effect | `test_cfg_writes` | |
-| [TOP-IF-11] | what a debug read returns | `test_dbg_reads` | |
-| [TOP-IF-12] | a debug read in the cycle of a write | `test_dbg_reads` | |
-| [TOP-IF-13] | undefined before the first reset ends | `test_first_reset`, `test_bank_model`, `test_rule_reports` | the host rule (item 5) has no defined outcome to model; the model reports its break |
-| [TOP-HIER-1] | modules and instance names | none | RTL structure; the model is one Python unit. VER-16 (M4) |
-| [TOP-HIER-2] | stage ownership | none | RTL structure; the unit testplans of `pcu_ctrl` and `pcu_datapath` (M4) |
-| [TOP-HIER-3] | the FP16 units | none | VER-4, done in M2 |
-| [TOP-HIER-4] | `pcu_regfile` | none | RTL structure; its behaviour is [TOP-HAZ-1], above |
-| [TOP-HIER-5] | the bypass is `grf_b`'s write-through | none | RTL structure; its behaviour is [TOP-HAZ-2], above |
-| [TOP-HIER-6] | write-port select | none | RTL structure; its behaviour is [TOP-IF-8], above |
-| [TOP-HIER-7] | debug read select | none | RTL structure; its behaviour is [TOP-IF-11], above |
-| [TOP-HIER-8] | `busy` is an OR | none | RTL structure; its behaviour is [TOP-IF-7], above |
-| [TOP-HIER-9] | one shared package | none | RTL structure, design review |
-| [TOP-HIER-10] | `top` is the unit | none | RTL structure; VER-16 (M4) |
+Where an ID has no unit test, the reason is that the rule is RTL structure
+(the `[TOP-HIER-...]` IDs; the port counts of [TOP-ARCH-10]), an RTL value
+the model doesn't predict (the power-up value of [TOP-ARCH-9], VER-15 in
+M4), a PPA result (the 300 MHz of [TOP-ARCH-3]), or nothing to observe
+([TOP-FP-7]). [TOP-HAZ-6] is not checked by the assembler: it depends on the
+bank addresses, which only the stream has.
 
 ## Decisions
 
