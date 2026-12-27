@@ -1,15 +1,17 @@
 """Faults put into the reference model on purpose, to show its unit tests
 catch them. Owner: DV.
 
-Used by model.md ("The checks can fail"). Each fault is one edit of the
-source of fp16_lane.py, model_core.py, model.py or np_oracle.py, applied
-in memory to a pytest run (the files on disk are never touched); the
-driver runs the unit tests once per fault and lists the tests that fail.
+Used by model.md and model_cycle.md ("The checks can fail"). Each fault is
+one edit of the source of fp16_lane.py, model_core.py, model.py, bank.py
+or np_oracle.py, applied in memory to a pytest run (the files on disk are
+never touched); the driver runs every model unit test (test_model_*.py)
+once per fault and lists the tests that fail. Two groups: the functional
+core's faults (#114) and the cycle level's (#115).
 Most faults are a plausible misreading of the spec, several of them what
 ANEMOS does where bankside differs; the last two break the expectation
 (the oracle), not the model.
 
-    .venv/bin/python src/top/dv/doc/model_faults.py              # every fault, table
+    .venv/bin/python src/top/dv/doc/model_faults.py              # every fault, a table per group
     .venv/bin/python src/top/dv/doc/model_faults.py fused_mad    # one fault, pytest's own output
 
 As a pytest plugin (`-p model_faults`, this folder on PYTHONPATH) it
@@ -21,6 +23,7 @@ import os
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[4]
@@ -91,13 +94,13 @@ FAULTS = {
                    "IMM0 > PC not illegal ([TOP-ISA-26]): the JUMP wraps"),
     "pc_no_wrap": ("model_core", "PC_MOD = CRF_ENTRIES ", "PC_MOD = 2 * CRF_ENTRIES ",
                    "PC + 1 doesn't wrap from 31 to 0 ([TOP-ISA-8])"),
-    "cfg_while_busy": ("model", "        if cin.cfg_wr_en and not out.busy and not cin.trig_valid:",
-                       "        if cin.cfg_wr_en and not cin.trig_valid:",
+    "cfg_while_busy": ("model", "        if out.busy or cin.trig_valid:",
+                       "        if cin.trig_valid:",
                        "a configuration write while busy takes effect ([TOP-IF-8])"),
-    "no_unwritten_report": ("model", "            for f, i in unwritten:", "            for f, i in []:",
+    "no_unwritten_report": ("model", "        for f, i in [] if removed else unwritten:", "        for f, i in []:",
                             "a source read of an entry never written isn't reported ([TOP-ARCH-5])"),
-    "reset_clears_rf": ("model", "        self.issued = []\n\n    def _step_before_reset",
-                        "        self.issued = []\n        self.rf = mc.RegFiles()\n\n    def _step_before_reset",
+    "reset_clears_rf": ("model", "        self.hist = []\n\n    def _step_before_reset",
+                        "        self.hist = []\n        self.rf = mc.RegFiles()\n\n    def _step_before_reset",
                         "reset clears the register files (ANEMOS, [TOP-ARCH-5])"),
     "oracle_maximum": ("np_oracle", "return np.where(np.signbit(x), np.float16(0), x).view(np.uint16).astype(np.uint16)",
                        "return np.maximum(x, np.float16(0)).view(np.uint16).astype(np.uint16)",
@@ -107,16 +110,80 @@ FAULTS = {
                      "broken expectation: the oracle's MAD is fused"),
 }
 
-# A fault no test can catch, kept apart: see model.md, "Not verified".
-UNOBSERVABLE = {
+# The cycle level (#115): the pipeline, the hazards, reset, busy, the rule
+# reports. EXIT's clear ([TOP-ISA-5]) was unobservable in #114's tests; the
+# EXIT cases G and H (#155) catch it.
+CYCLE_FAULTS = {
     "exit_keeps_loop": ("model_core", "        nxt.update(pc=0, loop_active=0, loop_cnt=0)",
                         "        nxt.update(pc=0)",
                         "EXIT leaves the loop state (ANEMOS), not cleared ([TOP-ISA-5])"),
+    "write_in_s4": ("model",
+                    "        if e5 is not None and e5.plan.op is not None:\n"
+                    "            self._s5(out, e5)\n"
+                    "        removed = not cin.rst_n\n"
+                    "        port = _WriteThrough(self.rf, out.rf_write)\n"
+                    "        if e4 is not None and e4.plan.op is not None:\n"
+                    "            self._s4(out, e4, port, removed)\n",
+                    "        removed = not cin.rst_n\n"
+                    "        port = _WriteThrough(self.rf, out.rf_write)\n"
+                    "        if e4 is not None and e4.plan.op is not None:\n"
+                    "            self._s4(out, e4, port, removed)\n"
+                    "            self._s5(out, e4)\n",
+                    "every write in S4, 3 cycles after the slot, not S5 ([TOP-PIPE-1])"),
+    "no_s2_write_through": ("model", "self._s2(out, e2, port, cin.bank_rd_data, removed)",
+                            "self._s2(out, e2, _WriteThrough(self.rf, None), cin.bank_rd_data, removed)",
+                            "S2 reads don't see the S5 write of their cycle ([TOP-HAZ-1])"),
+    "no_acc_bypass": ("model", "self._s4(out, e4, port, removed)",
+                      "self._s4(out, e4, _WriteThrough(self.rf, None), removed)",
+                      "MAC's S4 accumulator read doesn't see the S5 write ([TOP-HAZ-2])"),
+    "bank_addr_late": ("model", "out.bank_wr = BankWrite(res.bank_sel, e.row, e.col, res.value)",
+                       "out.bank_wr = BankWrite(res.bank_sel, *((self.pipe[0].row, self.pipe[0].col) "
+                       "if self.pipe[0] is not None else (e.row, e.col)), res.value)",
+                       "a store to the address of a later trigger, not its own ([TOP-ARCH-8])"),
+    "bank_read_first": ("bank",
+                        "        if wr is not None:\n            self.cols[(wr.sel, wr.row, wr.col)] = wr.data\n"
+                        "        rd = out.bank_rd\n",
+                        "        rd = out.bank_rd\n        if rd is not None and (rd.sel, rd.row, rd.col) in self.cols:\n"
+                        "            self._out = self.cols[(rd.sel, rd.row, rd.col)]\n"
+                        "        if wr is not None:\n            self.cols[(wr.sel, wr.row, wr.col)] = wr.data\n"
+                        "        if rd is not None and (rd.sel, rd.row, rd.col) in self.cols:\n            return\n",
+                        "the v1 bank samples a read before the write on the same edge ([TOP-IF-3])"),
+    "reset_drops_s5": ("model", "        if e5 is not None and e5.plan.op is not None:\n            self._s5(out, e5)",
+                       "        if e5 is not None and e5.plan.op is not None and cin.rst_n:\n            self._s5(out, e5)",
+                       "the entry in S5 in a reset cycle doesn't write ([TOP-IF-4])"),
+    "trig_in_reset": ("model", "        if not (cin.trig_valid and cin.rst_n):\n            return None",
+                      "        if not cin.trig_valid:\n            return None",
+                      "a trigger in a reset cycle is a slot ([TOP-IF-1])"),
+    "busy_trig": ("model", "out = CycleOut(defined=True, busy=self._busy(), err_illegal=self.ctl.err_illegal)",
+                  "out = CycleOut(defined=True, busy=int(self._busy() or cin.trig_valid), "
+                  "err_illegal=self.ctl.err_illegal)",
+                  "busy also 1 in the trigger's cycle, option (1b) ([TOP-IF-7])"),
+    "busy_writers_only": ("model", "            entry = any(e is not None for e in self.pipe)",
+                          "            entry = any(e is not None and e.plan.op is not None for e in self.pipe)",
+                          "only entries that write count for busy, option (2b) ([TOP-IF-7])"),
+    "haz3_limit_2": ("model", "HAZ3_SLOTS = 3", "HAZ3_SLOTS = 2",
+                     "[TOP-HAZ-3] reported only at 1 slot, not below 3"),
+    "haz6_limit_3": ("model", "HAZ6_SLOTS = 4", "HAZ6_SLOTS = 3",
+                     "[TOP-HAZ-6] reported only below 3 slots, not below 4"),
+    "count_across_reset": ("model", "        self.pipe = [None] * 4\n        self.hist = []\n",
+                           "        self.pipe = [None] * 4\n",
+                           "the hazard slot count goes on across a reset, option (a) of #125"),
+    "isa6_any_jump": ("model", "                and plan.jump_pc != self.ctl.loop_set_pc):",
+                      "                ):",
+                      "[TOP-ISA-6] reported for every JUMP resolved with loop_active = 1, its own too"),
+    "no_isa6_report": ("model", "                and plan.jump_pc != self.ctl.loop_set_pc):",
+                       "                and False):", "no [TOP-ISA-6] report"),
+    "no_isa7_report": ("model", "        if plan.kind == mc.HOLD:", "        if False:", "no [TOP-ISA-7] report"),
+    "no_if6_report": ("model", "            self._report(out, None, \"rule-break\", \"TOP-IF-6\",",
+                      "            (lambda *a: None)(out, None, \"rule-break\", \"TOP-IF-6\",",
+                      "no [TOP-IF-6] report for an ignored configuration write"),
 }
+GROUPS = {"functional": FAULTS, "cycle": CYCLE_FAULTS}
+ALL = {**FAULTS, **CYCLE_FAULTS}
 
 
 def apply(name):
-    modname, old, new, _ = {**FAULTS, **UNOBSERVABLE}[name]
+    modname, old, new, _ = ALL[name]
     mod = importlib.import_module(modname)
     src = inspect.getsource(mod)
     if src.count(old) != 1:
@@ -130,13 +197,16 @@ def pytest_sessionstart(session):
         apply(name)
 
 
+TESTS = [f"src/top/dv/unit/test_model_{t}.py"
+         for t in ("ops", "fp", "control", "flags", "cycle", "hazards", "ports")]
+
+
 def run(name, extra=()):
     env = dict(os.environ, MODEL_FAULT=name, PYTHONPATH=str(Path(__file__).resolve().parent))
-    tests = [f"src/top/dv/unit/test_model_{t}.py" for t in ("ops", "fp", "control", "flags")]
-    cmd = [sys.executable, "-m", "pytest", *tests, "--seed", "1", "-p", "model_faults",
+    cmd = [sys.executable, "-m", "pytest", *TESTS, "--seed", "1", "-p", "model_faults",
            "-q", "-rf", "-x" if "-x" in extra else "--maxfail=1000",
            *[e for e in extra if e != "-x"]]
-    return subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, text=True, timeout=1200)
+    return subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, text=True, timeout=1800)
 
 
 def failed_tests(out):
@@ -144,25 +214,33 @@ def failed_tests(out):
 
 
 def main(argv):
+    """No argument: every fault of both groups, a table per group. One
+    fault name: pytest's own output for it. `-j N`: N runs at a time."""
+    jobs = 4
+    if argv[:1] == ["-j"]:
+        jobs, argv = int(argv[1]), argv[2:]
     if argv:
         r = run(argv[0], ["--tb=short"])
         print(r.stdout[-6000:])
         return 0
-    base = run("")
-    print(f"no fault: {base.stdout.strip().splitlines()[-1]}")
-    print()
-    print("| Fault | What it breaks | Tests that fail |")
-    print("|---|---|---|")
+    names = [""] + list(ALL)
+    with ThreadPoolExecutor(max_workers=jobs) as ex:
+        res = dict(zip(names, ex.map(run, names)))
+    print(f"no fault: {res[''].stdout.strip().splitlines()[-1]}")
     missed = []
-    for name, (_, _, _, what) in FAULTS.items():
-        failed = failed_tests(run(name).stdout)
-        if not failed:
-            missed.append(name)
-        print(f"| `{name}` | {what} | {', '.join(f'`{t}`' for t in failed) or '**none**'} |")
-    print()
-    for name, (_, _, _, what) in UNOBSERVABLE.items():
-        failed = failed_tests(run(name).stdout)
-        print(f"unobservable `{name}` ({what}): tests that fail: {', '.join(failed) or 'none'}")
+    for group, faults in GROUPS.items():
+        print()
+        print(f"{group}:")
+        print()
+        print("| Fault | What it breaks | Tests that fail |")
+        print("|---|---|---|")
+        for name, (_, _, _, what) in faults.items():
+            if "the text to replace is in" in res[name].stdout + res[name].stderr:
+                raise SystemExit(f"fault {name} could not be applied: its text is gone from the source")
+            failed = failed_tests(res[name].stdout)
+            if not failed:
+                missed.append(name)
+            print(f"| `{name}` | {what} | {', '.join(f'`{t}`' for t in failed) or '**none**'} |")
     if missed:
         print(f"\nnot caught: {missed}")
         return 1

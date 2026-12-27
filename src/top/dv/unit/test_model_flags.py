@@ -115,7 +115,9 @@ def flags_not_set_by_ignored_writes():
     b2.h.step(cfg_wr_en=1, cfg_wr_sel=5, cfg_wr_idx=6, cfg_wr_data=ONE)    # select 5: nothing
     b2.h.step(trig_valid=1, cfg_wr_en=1, cfg_wr_sel=0, cfg_wr_idx=6, cfg_wr_data=ONE)  # with a trigger
     b2.h.drain()
-    assert [r.detail for r in b2.reports] == ["MOV GRF_B[0], GRF_A[6] reads GRF_A[6], never written"]
+    assert [r.detail for r in b2.reports if r.kind == "unwritten-read"] == [
+        "MOV GRF_B[0], GRF_A[6] reads GRF_A[6], never written"]
+    assert [r.rule for r in b2.reports if r.kind == "rule-break"] == ["TOP-IF-6"]   # #115
 
     # before the first reset: the write happens before the model starts
     h = Harness(reset=False)

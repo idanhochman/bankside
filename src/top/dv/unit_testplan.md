@@ -36,6 +36,7 @@ task then changes it to **pass** with the commit and the command.
 |---|---|
 | `test_isa.py`, `test_asm.py`, `test_asm_rules.py` (#113) | **pass** at `38608d8`: `.venv/bin/python -m pytest src/top/dv/unit --seed 1` ([review page](doc/asm.md)) |
 | `test_model_ops.py`, `test_model_fp.py`, `test_model_control.py`, `test_model_flags.py` (#114) | **pass**: `.venv/bin/python -m pytest src/top/dv/unit --seed 1` ([review page](doc/model.md)) |
+| `test_model_cycle.py`, `test_model_hazards.py`, `test_model_ports.py` (#115) | **pass**: `.venv/bin/python -m pytest src/top/dv/unit --seed 1` ([review page](doc/model_cycle.md)) |
 | `test_translate.py`, `test_anemos_runner.py` (#118) | **pass**: see the [review page](doc/anemos_translate.md) for the commit, the commands and the seeds; the parts that need the model are #119's (below) |
 | every other test below | planned |
 
@@ -69,7 +70,8 @@ src/top/dv/
     asm.py                assembler, disassembler, programming-rule checks            #113
     fp16_lane.py          the FP16 lane operations of the model ([TOP-FP-*])          #114
     model_core.py         state, written flags, decode, one slot's semantics          #114
-    model.py              Model, CycleIn, CycleOut, Report; in-order stand-in         #114
+    model.py              Model, CycleIn, CycleOut, Report; the cycle level and the
+                          in-order stand-in (Model(inorder=True))                     #114, #115
                           the cycle level under the same interface                    #115
     bank.py               the v1 bank: two banks, write first on the same edge        #114, #115
     harness.py            host-side helpers: reset, load, run a stream, drain, read   #114, #115
@@ -272,6 +274,10 @@ class CycleOut:                       # what the unit drives during cycle t
     slot: Slot | None                 # what S1 issued: pc, word, kind (trace only)
     reports: list[Report]             # raised in cycle t
     predicting: bool                  # False from an unwritten read on ([TOP-ARCH-9])
+    operand_reads: list[OperandRead]  # (#115) the operand values read in t: the S2
+                                      # sources and MAC's S4 accumulator, per instruction
+    in_flight: tuple                  # (#115) (stage, slot PC) of the entries in S2 to S5
+                                      # (trace only)
 
 @dataclass
 class Report:
@@ -309,10 +315,20 @@ class Report:
   and from that cycle on `predicting` is False: the model doesn't know the
   value ([TOP-ARCH-9]), so the caller stops comparing. A debug read of such
   an entry returns `dbg_rd_data` = None and no report.
-- **Rule breaks** of [TOP-HAZ-3], [TOP-HAZ-6], [TOP-ISA-6], [TOP-ISA-7] and
-  [TOP-IF-6] make a `rule-break` report in the cycle of the violating slot
-  or write, counted as the rule counts (slots for the hazards), and the
-  model then applies the rule's defined outcome and goes on predicting.
+- **Rule breaks** of [TOP-HAZ-3], [TOP-HAZ-6], [TOP-ISA-6], [TOP-ISA-7],
+  [TOP-ISA-14], [TOP-IF-6] and [TOP-IF-13] (every programming rule of the
+  guide's [Programming rules](../doc/programmers_guide.md#programming-rules),
+  which says the reference model reports each) make a `rule-break` report
+  in the cycle of the violating slot or write, counted as the rule counts
+  (slots for the hazards), and the model then applies the rule's defined
+  outcome and goes on predicting. [TOP-ISA-6] and [TOP-ISA-7] are the
+  run-time checks of the guide's
+  [JUMP rules: the text and the run](../doc/programmers_guide.md#jump-rules-the-text-and-the-run).
+  [TOP-IF-13] is a trigger (outside a reset cycle, where [TOP-IF-1] ignores
+  it; spec gap #161) or a configuration write up to and including the first
+  reset cycle;
+  a [TOP-IF-6] report is any cycle with `cfg_wr_en` = 1 and `busy` = 1 or
+  `trig_valid` = 1, whatever its select and index.
   The hazards count slots only between resets
   ([counting slots across a reset](../doc/theory_of_operation.md#counting-slots-across-a-reset),
   #125): the model clears its slot history for [TOP-HAZ-3] and [TOP-HAZ-6]
@@ -322,7 +338,9 @@ class Report:
   them, and the break is reported in the cycle of the violating slot: a
   verdict never waits on a later cycle.
   Illegal instructions ([TOP-ISA-2], [TOP-ISA-24], [TOP-ISA-26]) are not
-  reports: they are legal behaviour with an outcome.
+  reports: they are legal behaviour with an outcome. The one exception is a
+  JUMP outside [TOP-ISA-14], which is also a broken programming rule and
+  is reported under [TOP-ISA-14] (#115).
 - **What VER-1 compares** (M4): `bank_wr`, `rf_write` of source S5,
   `err_illegal`, `busy`, `bank_rd`, and debug reads. How the RTL's S5
   writes are observed is M4's testbench, through the names `pcu_datapath`'s
@@ -356,6 +374,24 @@ debug read already follow their cycle rules. The SRF paths of
 instruction, so all 65536 patterns go through `model_core.execute` (the
 code `step` runs for a slot) and a seeded 2048 through `step`, to keep the
 CI budget ([review page](doc/model.md)).
+
+**The cycle level (#115).** `Model()` is now the cycle level (`inorder`
+defaults to False); `Model(inorder=True)` is the stand-in. Each slot is an
+entry that moves through S2 to S5 one cycle at a time ([TOP-PIPE-4]),
+calling `model_core`'s stage functions in their stages: `read_sources` in
+S2 through a write-through view of the register files, `mult_stage` in
+S3, `add_stage` in S4 (MAC's accumulator, write-through), `result_write`'s
+write in S5. Every #114 test passes unchanged on it; the only changes to
+them are the reports #115 adds (a [TOP-ISA-14] report for an illegal
+JUMP, [TOP-ISA-6] and [TOP-ISA-7] in the guide's cases 8 and 9, a
+[TOP-IF-6] report for the write with a trigger in `test_written_flags`).
+In a reset cycle the S5 entry writes and the entries in S2 to S4 still
+read (case J's table shows the read) but are removed; a read there of an
+entry never written makes no report, since its value reaches no output.
+`operand_reads` gives every operand value an instruction reads, for checks
+that need operands (#119's NaN check). `in_flight` is a trace of the
+pipeline for [TOP-PIPE-4] and the busy tables
+([review page](doc/model_cycle.md)).
 
 ## What "against plain NumPy maths" means
 
@@ -466,27 +502,32 @@ distinct values per lane so that a wrong lane or a missing broadcast shows.
 
 | Test | What it checks | IDs |
 |---|---|---|
-| `test_timing_one_instruction` | each kind of instruction issued in cycle *c* writes in *c* + 4 and no other cycle; at most one write per cycle; writes in program order (cases H and I of the theory of operation) | [TOP-PIPE-1], [TOP-ARCH-4] |
-| `test_every_slot_entry` | an instruction, an illegal word, EXIT, each NOP slot and the `NOP 1` slot of [TOP-ISA-27] each make one entry; a JUMP makes none; bubbles make none | [TOP-PIPE-4], [TOP-PIPE-2], [TOP-ISA-4], [TOP-ISA-27], [TOP-IF-1] |
-| `test_random_inorder` | random legal programs (the assembler's rule checks on), random bubbles, one bank row: the cycle-level model's final registers and bank columns equal `Model(inorder=True)`'s | [TOP-PIPE-1], [TOP-PIPE-2], [TOP-HAZ-3], [TOP-HAZ-6], [TOP-ARCH-3] |
-| `test_hazard_cases` | cases A and D of the theory of operation, cycle by cycle: the cycle of each read and write and the values, from the spec's tables | [TOP-HAZ-1], [TOP-HAZ-2], [TOP-HAZ-3], [TOP-HAZ-4], [TOP-ARCH-11] |
-| `test_hazard_sweep` | *k* = 1 to 4 for an S2 source and the MAC accumulator, for each producer: "old value" or "ok" as the spec's sweep table says | [TOP-HAZ-1], [TOP-HAZ-2], [TOP-HAZ-3], [TOP-HAZ-4] |
-| `test_haz5_broken` | cases B (2.0) and C (4.0), *k* = 1 and 2 without bubbles; every S2 read of random rule-breaking programs returns the newest write whose S5 cycle is its cycle or earlier; one `TOP-HAZ-3` report per violating slot | [TOP-HAZ-5], [TOP-HAZ-3] |
-| `test_bank_hazards` | case E (*k* = 4, write first on the same edge), the bank sweep *k* = 1 to 6, cases F (0.5) and G (0.25), each bank, a load and an ALU bank source as the reader | [TOP-HAZ-6], [TOP-HAZ-7], [TOP-IF-3] |
-| `test_hazard_reset_count` | the counting rule across a reset, cycle by cycle from the theory of operation's tables: cases J (ADD reads 0.5, GRF_B[0] = 1.0), K (reads 2.0, GRF_B[0] = 4.0), L (GRF_A[0] = 0.5) and L′ (GRF_A[0] = 0.75) make no report; a register pair and a bank pair at *k* = 1 issued before a reset that then removes them make one report each, in the consumer's slot cycle; a pair at *k* = 1 issued after a reset makes one; a sweep of a register pair and a bank pair at *k* = 1 to 4 with one reset cycle before the producer, between the two slots, or 1 to 4 cycles after the consumer: a report exactly when the reset is not between them and *k* is below the limit, every value read as [TOP-HAZ-5] and [TOP-HAZ-7] give it, and, when there is no report, as in-order execution of the slots not removed | [TOP-HAZ-3], [TOP-HAZ-6], [TOP-HAZ-5], [TOP-HAZ-7], [TOP-IF-4] |
-| `test_three_grfb_ports` | a MAC, then 2 slots later `ADD GRF_A[0], GRF_B[1], GRF_B[2]` (and the MUL) with and without an S5 write to one of them: three different entries read in one cycle | [TOP-ARCH-10] |
-| `test_rule_reports` | each of [TOP-HAZ-3], [TOP-HAZ-6], [TOP-ISA-6], [TOP-ISA-7], [TOP-IF-6] broken once makes exactly one report, at the violating slot or write; random legal runs make none | [TOP-HAZ-3], [TOP-HAZ-6], [TOP-ISA-6], [TOP-ISA-7], [TOP-IF-6] |
-| `test_busy_cases` | cases P, Q and S of interfaces.md, the `busy` and configuration-write columns read from the text; R (`loop_active` through bubbles) and T (stopped inside a loop, then reset) written in the test from [TOP-IF-7] | [TOP-IF-7], [TOP-IF-8], [TOP-PIPE-4], [TOP-ISA-12] |
-| `test_busy_falling_edge` | random trigger sequences ending in EXIT: `busy` = 0 in the first trigger's cycle, 1 from the next, 1 for *l* + 1 to *l* + 4 after the last trigger *l*, 0 from *l* + 5; 0 the cycle after a reset | [TOP-IF-7] |
+| `test_timing_one_instruction` | each kind of instruction issued in cycle *c* writes in *c* + 4 and no other cycle, a bank store to its own trigger's address; NOP, EXIT and an illegal word write nothing; cases H, H′ and I of the theory of operation: one write per cycle, in program order | [TOP-PIPE-1], [TOP-ARCH-4], [TOP-ARCH-8] |
+| `test_every_slot_entry` | an instruction, an illegal word, EXIT, each NOP slot and the `NOP 1` slot of [TOP-ISA-27] each make one entry, in S2 to S5 in the next four cycles; a JUMP makes none; bubbles make none (10 runs, random bubbles); `busy` from the entries, the NOP slots left and the loop state | [TOP-PIPE-4], [TOP-PIPE-2], [TOP-ISA-4], [TOP-ISA-27], [TOP-IF-1], [TOP-IF-7] |
+| `test_random_inorder` | 80 random legal programs (the assembler's rule checks on; loops, both banks, NOPs where [TOP-HAZ-3] needs them), random bubbles, one bank row, random columns: no report, and the cycle-level model's final registers, bank columns and sequence of writes equal `Model(inorder=True)`'s; each write 4 cycles after an instruction's slot. Runs whose addresses break [TOP-HAZ-6] are drawn again and counted | [TOP-PIPE-1], [TOP-PIPE-2], [TOP-HAZ-3], [TOP-HAZ-6], [TOP-ARCH-3] |
+| `test_hazard_cases` | cases A and D of the theory of operation, read from its tables: per cycle the slot, every S2 read and its value, MAC's S4 accumulator read, the S5 write and no write in other cycles, the "after the edge" column (through the write-through debug port) | [TOP-HAZ-1], [TOP-HAZ-2], [TOP-HAZ-3], [TOP-HAZ-4], [TOP-ARCH-11] |
+| `test_hazard_sweep` | *k* = 1 to 4 for an S2 source (8 producers) and the MAC accumulator (6 producers): "old value" or "ok" as the sweep table, read from the text, says; one [TOP-HAZ-3] report exactly when *k* < 3, none for the accumulator | [TOP-HAZ-1], [TOP-HAZ-2], [TOP-HAZ-3], [TOP-HAZ-4] |
+| `test_haz5_broken` | case B from its table (2.0) and case C (4.0), one `TOP-HAZ-3` report each in the consumer's slot cycle; 60 random rule-breaking programs: every S2 read returns the newest write whose S5 cycle is its cycle or earlier, and one report per violating slot (found in the test from the assembler's `reads_writes`) | [TOP-HAZ-5], [TOP-HAZ-3] |
+| `test_bank_hazard_cases` | cases E (store first on the shared edge) and F (0.5: the older store in flight) from their tables, cell by cell; F's one [TOP-HAZ-6] report | [TOP-HAZ-6], [TOP-HAZ-7], [TOP-IF-3] |
+| `test_bank_hazards` | case G (0.25) and its report; the bank sweep *k* = 1 to 6 for each bank, a load and an ALU bank source as the reader, the same column and another: old data and one report below *k* = 4, the stored data from *k* = 4 | [TOP-HAZ-6], [TOP-HAZ-7], [TOP-IF-3] |
+| `test_hazard_reset_cases` | cases J (the MOV removed: GRF_B[0] = 1.0) and K (written in the reset cycle: 4.0) from their tables, no report | [TOP-HAZ-3], [TOP-IF-4] |
+| `test_hazard_reset_bank_cases` | cases L (0.5) and L′ (0.75) from the text, no report | [TOP-HAZ-6], [TOP-IF-4] |
+| `test_hazard_reset_count` | a register pair and a bank pair at *k* = 1 to 4, with one reset cycle before the producer, between the two slots, or 1 to 4 cycles after the consumer: a report in the consumer's slot cycle exactly when the reset is not between them and *k* is below the limit (also when the reset then removes both); the consumer's read is the newest write that happens with an S5 cycle no later than the read; it writes exactly when its S5 cycle is not after the reset; with no report, as in-order execution of the slots not removed | [TOP-HAZ-3], [TOP-HAZ-6], [TOP-HAZ-5], [TOP-HAZ-7], [TOP-IF-4] |
+| `test_three_grfb_ports` | a MAC, then 2 slots later `ADD GRF_A[0], GRF_B[1], GRF_B[2]` (and the MUL) with and without an S5 write to GRF_B[2] in that cycle: three different entries read in one cycle, each its own value | [TOP-ARCH-10] |
+| `test_rule_reports` | each of [TOP-HAZ-3], [TOP-HAZ-6], [TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-14], [TOP-IF-6] and [TOP-IF-13] broken once makes exactly one report, at the violating slot or write; random legal runs make none (`test_random_inorder`) | [TOP-HAZ-3], [TOP-HAZ-6], [TOP-ISA-6], [TOP-ISA-7], [TOP-ISA-14], [TOP-IF-6], [TOP-IF-13] |
+| `test_busy_cases` | cases P, Q and S of interfaces.md, read from the text: per cycle the slot, the entries in S2 to S5, the NOP slots left and `busy`; then, one run per row, a configuration write in that cycle, which takes effect or is ignored (one `TOP-IF-6` report) as the last column says | [TOP-IF-7], [TOP-IF-8], [TOP-IF-6], [TOP-PIPE-4], [TOP-ISA-12] |
+| `test_busy_loop_and_stop` | R (`loop_active` holds `busy` through bubbles) and T (stopped inside a loop, then reset) written in the test from [TOP-IF-7] | [TOP-IF-7], [TOP-IF-4] |
+| `test_busy_falling_edge` | 40 random trigger sequences with random resets over programs of MOV, illegal words and EXIT: `busy` in every cycle as the rule gives it from the trigger and reset cycles alone (so the rising and falling edges, and 0 after a reset) | [TOP-IF-7] |
 | `test_err_illegal_timing` | 0 in the illegal word's S1 cycle, 1 from the next; sticky through EXIT and new runs; 0 after reset, also with an illegal word and a trigger in the reset cycle; a held-over JUMP's `NOP 1` leaves it 0 | [TOP-ISA-24], [TOP-IF-4], [TOP-ISA-27] |
 | `test_reset_in_flight` | reset with entries in S2 to S5, inside a loop and inside a multi-cycle NOP: the S5 entry writes (a register file, and a bank in a variant), the others don't; control state cleared, register files kept | [TOP-IF-4], [TOP-IF-3], [TOP-ARCH-5], [TOP-PIPE-4] |
 | `test_trigger_in_reset` | a trigger in a reset cycle, also two in a row, with a bank source and with an illegal word at the PC: `bank_rd` None, no entry, `err_illegal` 0, the next slot fetches CRF[0] | [TOP-IF-1], [TOP-IF-2], [TOP-IF-4] |
 | `test_cfg_writes` | every select 0 to 7 × index 0 to 31 while idle: `cfg_wr_data[W−1:0]` written, bits above *W* ignored; selects 4 to 6 and indices 8 to 31 of a GRF or SRF change nothing (not modulo 8); the written flag set only by a write that takes effect | [TOP-IF-5], [TOP-IF-9], [TOP-IF-10], [TOP-ARCH-4] |
 | `test_cfg_ignored` | writes in cycles with `busy` = 1 or `trig_valid` = 1, every select: ignored; the *c* + 2, *c* + 4, *c* + 5 case; an S5 write to the same entry in the same cycle goes ahead; the first trigger's cycle; one `TOP-IF-6` report each | [TOP-IF-8], [TOP-IF-6] |
 | `test_dbg_reads` | every select and index: zero-extended above *W*, 0 for an unused select or index; the value being written in the cycle of an S5 write and of a configuration write that takes effect, not of an ignored one; None for an entry never written | [TOP-IF-11], [TOP-IF-12], [TOP-IF-9], [TOP-HAZ-1] |
-| `test_first_reset` | `defined` False up to and including the first reset cycle (a late first reset after 0 to 8 cycles, with and without a trigger in it); then `busy` 0, `err_illegal` 0, no `bank_wr`, a configuration write takes effect, a trigger fetches CRF[0]; flags start clear | [TOP-IF-13], [TOP-ARCH-9], [TOP-ARCH-5] |
+| `test_first_reset` | `defined` False up to and including the first reset cycle (a late first reset after 0 to 8 cycles, with and without a trigger in it), one `TOP-IF-13` report per trigger or configuration write before it; then `busy` 0, `err_illegal` 0, no `bank_wr`, a configuration write takes effect, a trigger fetches CRF[0]; flags start clear | [TOP-IF-13], [TOP-ARCH-9], [TOP-ARCH-5] |
 | `test_bank_ports` | `bank_rd` in the S1 cycle with the trigger's address and the bank named; `bank_wr` in the S5 cycle with the store's own trigger's address, with other columns on later triggers and with no trigger in the S5 cycle | [TOP-ARCH-6], [TOP-ARCH-8], [TOP-IF-2], [TOP-IF-3] |
 | `test_bank_model` | `bank.py` alone: data in the cycle after the request; write first on the same edge, same bank or not; enables 0 ignored; writes ignored up to and including the first reset cycle | [TOP-IF-2], [TOP-IF-3], [TOP-IF-13] |
+| `test_exit_loop_cleared` | cases G and H of #155 (EXIT reached with `loop_active` = 1 through a CRF write between two triggers): slot by slot, the loop state after each slot; `busy` falls 5 cycles after the EXIT, the second kernel loads and its MOV runs 3 times. Written into the test from PR #160's tables, which haven't merged | [TOP-ISA-5], [TOP-IF-6], [TOP-IF-7], [TOP-IF-8] |
 
 ## Translator, streams and runner
 
@@ -607,7 +648,7 @@ spec: `test_oracle_independent`, `test_tr_never_silent`,
 | [TOP-ARCH-5] | register files not reset; written flags | `test_written_flags`, `test_reset_in_flight`, `test_first_reset` | |
 | [TOP-ARCH-6] | bank address from the trigger | `test_bank_ports`, `test_tr_streams` | |
 | [TOP-ARCH-7] | at most one bank operand | `test_legal_counts`, `test_legality_exhaustive`, `test_asm_errors` | |
-| [TOP-ARCH-8] | bank writes in S5, own trigger's address | `test_bank_ports` | |
+| [TOP-ARCH-8] | bank writes in S5, own trigger's address | `test_bank_ports`, `test_timing_one_instruction` | |
 | [TOP-ARCH-9] | power-up value of an entry never written | `test_written_flags`, `test_first_reset` (the model doesn't predict it and stops) | the value itself is the RTL's: VER-15 (M4) |
 | [TOP-ARCH-10] | read ports | `test_three_grfb_ports`, `test_control_jump_table` (zero-slot JUMP), `test_tr_exclusions` (GRF_B window) | the port count is RTL structure |
 | [TOP-ARCH-11] | the rising edge; "end of cycle *t*" | `test_hazard_cases` (each update in the cycle after its edge) | the RTL's clocking is VER-17 |
@@ -617,11 +658,11 @@ spec: `test_oracle_independent`, `test_tr_never_silent`,
 | [TOP-PIPE-4] | every slot one entry | `test_every_slot_entry`, `test_busy_cases`, `test_reset_in_flight` | |
 | [TOP-HAZ-1] | write-through | `test_hazard_cases`, `test_hazard_sweep`, `test_dbg_reads` | |
 | [TOP-HAZ-2] | accumulator bypass | `test_hazard_cases` (case D), `test_hazard_sweep` | |
-| [TOP-HAZ-3] | 2 slots between producer and consumer | `test_rule_haz3_distance`, `test_rule_haz3_paths`, `test_rule_waivers`, `test_hazard_sweep`, `test_rule_reports`, `test_tr_nop_insertion`, `test_hazard_reset_count` | counted only between resets (#125) |
+| [TOP-HAZ-3] | 2 slots between producer and consumer | `test_rule_haz3_distance`, `test_rule_haz3_paths`, `test_rule_waivers`, `test_hazard_sweep`, `test_hazard_cases`, `test_haz5_broken`, `test_rule_reports`, `test_tr_nop_insertion`, `test_hazard_reset_count`, `test_hazard_reset_cases` | counted only between resets (#125) |
 | [TOP-HAZ-4] | MAC accumulator exempt | `test_rule_haz4_exempt`, `test_hazard_cases`, `test_mac` | |
 | [TOP-HAZ-5] | outcome of a broken [TOP-HAZ-3] | `test_haz5_broken`, `test_hazard_reset_count` | |
-| [TOP-HAZ-6] | 3 slots between a store and a read of its column | `test_bank_hazards`, `test_rule_reports`, `test_tr_nop_insertion`, `test_tr_exclusions`, `test_hazard_reset_count` | not in the assembler: it depends on addresses; counted only between resets (#125) |
-| [TOP-HAZ-7] | outcome of a broken [TOP-HAZ-6] | `test_bank_hazards` (cases F, G), `test_hazard_reset_count` | |
+| [TOP-HAZ-6] | 3 slots between a store and a read of its column | `test_bank_hazards`, `test_bank_hazard_cases`, `test_rule_reports`, `test_tr_nop_insertion`, `test_tr_exclusions`, `test_hazard_reset_count`, `test_hazard_reset_bank_cases` | not in the assembler: it depends on addresses; counted only between resets (#125) |
+| [TOP-HAZ-7] | outcome of a broken [TOP-HAZ-6] | `test_bank_hazard_cases` (case F), `test_bank_hazards` (case G), `test_hazard_reset_count` | |
 | [TOP-FP-1] | binary16 | `test_fp_classes` | |
 | [TOP-FP-2] | correctly rounded, RNE | `test_add`, `test_mul`, `test_fp_classes` | |
 | [TOP-FP-3] | MAC and MAD unfused | `test_mad`, `test_mac`, `test_unfused_witness`, `test_guide_kernels` | |
@@ -635,7 +676,7 @@ spec: `test_oracle_independent`, `test_tr_never_silent`,
 | [TOP-ISA-2] | illegal instructions | `test_isa_codes`, `test_legality_exhaustive`, `test_asm_guide_words`, `test_asm_errors`, `test_illegal_classes`, `test_tr_exclusions` | |
 | [TOP-ISA-3] | loop state | `test_control_jump_table`, `test_guide_kernels` | |
 | [TOP-ISA-4] | JUMP takes no slot | `test_control_jump_table`, `test_every_slot_entry`, `test_rule_haz3_paths`, `test_tr_streams`, `test_runner_jump_commands` | |
-| [TOP-ISA-5] | EXIT | `test_control_exit` | |
+| [TOP-ISA-5] | EXIT | `test_control_exit`, `test_exit_loop_cleared` (cases G and H of #155: the clear seen) | |
 | [TOP-ISA-6] | one loop at a time | `test_rule_jumps`, `test_rule_jump_text_rules`, `test_rule_jump_rules_model`, `test_rule_guide_programs`, `test_control_jump_broken`, `test_rule_reports`, `test_tr_exclusions` | |
 | [TOP-ISA-7] | no JUMP at a JUMP's target or after a JUMP | `test_rule_jumps`, `test_rule_jump_text_rules`, `test_rule_jump_rules_model`, `test_rule_guide_programs`, `test_control_jump_broken`, `test_rule_reports`, `test_tr_jump_recompute` | |
 | [TOP-ISA-8] | PC wrap | `test_pc_wrap` | |
@@ -644,7 +685,7 @@ spec: `test_oracle_independent`, `test_tr_never_silent`,
 | [TOP-ISA-11] | SRF broadcast | `test_srf_broadcast`, `test_mov_pairs`, `test_mask_travels` | |
 | [TOP-ISA-12] | NOP slots, IMM0 = 0 as 1 | `test_control_nop`, `test_rule_haz3_paths`, `test_busy_cases`, `test_tr_streams`, `test_runner_nop_cycles` | |
 | [TOP-ISA-13] | IMM1 = 0 never taken | `test_control_jump_table`, `test_rule_haz3_paths`, `test_rule_jump_text_rules`, `test_tr_exclusions` | |
-| [TOP-ISA-14] | JUMP IMM0 between 1 and its PC | `test_jump_legality_by_pc`, `test_rule_jumps`, `test_rule_jump_text_rules`, `test_rule_jump_rules_model`, `test_control_jump_table`, `test_tr_jump_recompute` | |
+| [TOP-ISA-14] | JUMP IMM0 between 1 and its PC | `test_jump_legality_by_pc`, `test_rule_jumps`, `test_rule_jump_text_rules`, `test_rule_jump_rules_model`, `test_control_jump_table`, `test_control_jump_broken`, `test_illegal_classes`, `test_rule_reports`, `test_tr_jump_recompute` | |
 | [TOP-ISA-15] | MOV | `test_mov_pairs`, `test_asm_errors` | |
 | [TOP-ISA-16] | FILL | `test_fill_pairs`, `test_copy_bits_exhaustive`, `test_asm_zero_fill`, `test_ignored_fields`, `test_tr_exclusions` | |
 | [TOP-ISA-17] | ADD | `test_add`, `test_asm_errors` | |
@@ -664,16 +705,16 @@ spec: `test_oracle_independent`, `test_tr_never_silent`,
 | [TOP-IF-1] | one slot per trigger outside reset | `test_trigger_in_reset`, `test_every_slot_entry` | |
 | [TOP-IF-2] | bank read timing; none in a reset cycle | `test_bank_ports`, `test_trigger_in_reset`, `test_bank_model` | |
 | [TOP-IF-3] | bank write timing; write first on the same edge | `test_bank_hazards`, `test_bank_ports`, `test_reset_in_flight`, `test_bank_model` | |
-| [TOP-IF-4] | reset wins at its edge | `test_reset_in_flight`, `test_trigger_in_reset`, `test_err_illegal_timing`, `test_hazard_reset_count` | |
+| [TOP-IF-4] | reset wins at its edge | `test_reset_in_flight`, `test_trigger_in_reset`, `test_err_illegal_timing`, `test_hazard_reset_count`, `test_hazard_reset_cases`, `test_hazard_reset_bank_cases`, `test_busy_loop_and_stop` | |
 | [TOP-IF-5] | configuration write timing | `test_cfg_writes` | |
-| [TOP-IF-6] | host writes only while idle | `test_rule_reports`, `test_cfg_ignored` | |
-| [TOP-IF-7] | `busy` | `test_busy_cases`, `test_busy_falling_edge` | |
+| [TOP-IF-6] | host writes only while idle | `test_rule_reports`, `test_cfg_ignored`, `test_busy_cases`, `test_exit_loop_cleared` | |
+| [TOP-IF-7] | `busy` | `test_busy_cases`, `test_busy_loop_and_stop`, `test_busy_falling_edge`, `test_every_slot_entry`, `test_exit_loop_cleared` | |
 | [TOP-IF-8] | a write breaking [TOP-IF-6] is ignored | `test_cfg_ignored`, `test_busy_cases` | |
 | [TOP-IF-9] | select codes | `test_cfg_writes`, `test_dbg_reads` | |
 | [TOP-IF-10] | which configuration writes take effect | `test_cfg_writes` | |
 | [TOP-IF-11] | what a debug read returns | `test_dbg_reads` | |
 | [TOP-IF-12] | a debug read in the cycle of a write | `test_dbg_reads` | |
-| [TOP-IF-13] | undefined before the first reset ends | `test_first_reset`, `test_bank_model` | the host rule (item 5) has no defined outcome to model |
+| [TOP-IF-13] | undefined before the first reset ends | `test_first_reset`, `test_bank_model`, `test_rule_reports` | the host rule (item 5) has no defined outcome to model; the model reports its break |
 | [TOP-HIER-1] | modules and instance names | none | RTL structure; the model is one Python unit. VER-16 (M4) |
 | [TOP-HIER-2] | stage ownership | none | RTL structure; the unit testplans of `pcu_ctrl` and `pcu_datapath` (M4) |
 | [TOP-HIER-3] | the FP16 units | none | VER-4, done in M2 |
@@ -703,6 +744,7 @@ Each is **[bankside]**, DV's own; the PR lists the options weighed.
    of stopping.
 6. **The functional core runs zero-latency in #114** and stays as
    `Model(inorder=True)`, the reference the cycle level is checked against.
+   From #115 `Model()` is the cycle level.
 7. **The NumPy oracle imports nothing from `env/`**, enforced by a test.
 8. **Assembler syntax beyond the guide's**: exact upper-case names,
    decimal or `0x` numbers, JUMP's offset written with its `-`, no labels,
@@ -719,6 +761,13 @@ Each is **[bankside]**, DV's own; the PR lists the options weighed.
 12. **The runner drives ANEMOS's own `pim-cores` with a `.sci0` command
     file of DV's** (#118; the plan's first choice was a C++ testbench
     around one `imc_core`, with this as the fallback).
+13. **The model reports every programming rule** of the guide's list,
+    [TOP-ISA-14] and [TOP-IF-13] included, as that section says it does
+    (#115); an illegal JUMP is then both an illegal instruction (its
+    outcome) and a [TOP-ISA-14] report.
+14. **A read in a reset cycle by an entry the reset removes** (S2 to S4)
+    makes no `unwritten-read` report (#115): the value reaches no output,
+    so predicting goes on.
 
 ## Open points
 
