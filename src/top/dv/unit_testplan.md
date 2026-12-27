@@ -26,7 +26,7 @@ The tests are written by the tasks that write the code, each to this plan:
 | #114 | the model's functional core | `test_model_ops.py`, `test_model_fp.py`, `test_model_control.py`, `test_model_flags.py` |
 | #115 | the model's cycle level, the bank model | `test_model_cycle.py`, `test_model_hazards.py`, `test_model_ports.py` |
 | #118 | the translator, the host streams, the runner | `test_translate.py`, `test_anemos_runner.py` |
-| #119 | the lane masks, the comparison | `test_masks.py`, `test_vs_anemos.py` |
+| #119 | the lane masks, the comparison, the model's parts of `test_translate.py` | `test_masks.py`, `test_vs_anemos.py` |
 | #116 | ANEMOS probes (their own review page, not unit tests) | `anemos/probes/` |
 
 Every test below has the status **planned** until its task merges it; the
@@ -37,7 +37,8 @@ task then changes it to **pass** with the commit and the command.
 | `test_isa.py`, `test_asm.py`, `test_asm_rules.py` (#113) | **pass** at `38608d8`: `.venv/bin/python -m pytest src/top/dv/unit --seed 1` ([review page](doc/asm.md)) |
 | `test_model_ops.py`, `test_model_fp.py`, `test_model_control.py`, `test_model_flags.py` (#114) | **pass**: `.venv/bin/python -m pytest src/top/dv/unit --seed 1` ([review page](doc/model.md)) |
 | `test_model_cycle.py`, `test_model_hazards.py`, `test_model_ports.py` (#115) | **pass**: `.venv/bin/python -m pytest src/top/dv/unit --seed 1` ([review page](doc/model_cycle.md)) |
-| `test_translate.py`, `test_anemos_runner.py` (#118) | **pass**: see the [review page](doc/anemos_translate.md) for the commit, the commands and the seeds; the parts that need the model are #119's (below) |
+| `test_translate.py`, `test_anemos_runner.py` (#118) | **pass**: see the [review page](doc/anemos_translate.md) for the commit, the commands and the seeds; the model's parts (#119) pass too ([review page](doc/vs_anemos.md)) |
+| `test_masks.py`, `test_vs_anemos.py` (#119) | **pass**: see the [review page](doc/vs_anemos.md) for the commit, the commands and the seeds |
 | every other test below | planned |
 
 [VER-1]: README.md#three-independent-checks
@@ -78,7 +79,10 @@ src/top/dv/
     anemos_translate.py   ANEMOS words to bankside words, NOP insertion, exclusions   #118
     anemos_stream.py      the ANEMOS and bankside host command streams                #118
     anemos_runner.py      runs a kernel on the local ANEMOS build, returns bank writes #118
-    compare.py            bank-write comparison: NaN as a class, masked lanes counted #119
+    masks.py              the lane marks: where MOV(RELU) sets them, how they travel  #119
+    compare.py            a translated kernel on the model; the bank-write
+                          comparison (NaN as a class, ±0, masked lanes counted);
+                          the NaN verdict for the runner                              #119
   unit/                   plain pytest unit tests of env/ (not opendv)
     pytest.ini            options, markers
     conftest.py           sys.path, --seed, the rerun line on a failure
@@ -86,6 +90,8 @@ src/top/dv/
     model_util.py         test-side helpers: lane packing, FP16 operands, a bench    #114
     model_spec_cases.py   the guide's control-flow tables, read at run time           #114
     spec_cases.py         reads worked cases out of the spec text at run time
+    anemos_util.py        the translator and runner tests' kernels and checks         #118
+    anemos_kernels.py     the directed VER-2 kernels, with their expected marks       #119
     test_*.py             the tests below
   anemos/                 ANEMOS as an external dependency                            #112
     fetch_build.sh        fetches cnm_framework at the pinned commit, builds it
@@ -349,8 +355,14 @@ class Report:
   16-bit mark (bit *l* for lane *l*) and every SRF value one bit, set and
   carried as the system testplan says
   ([ANEMOS kernel translation](README.md#anemos-kernel-translation-ver-2)).
-  `bank_wr.mask` and `rf_write.mask` carry them out. Off, the marks are all
-  0 and cost nothing.
+  `bank_wr.mask` and `rf_write.mask` carry them out, and
+  `OperandRead.marks` gives each operand's. As built: the rules are
+  `masks.py`'s, called in S2 (the sources' marks, write-through like their
+  values) and S4 (MAC's accumulator, and the result's mark); the bank's
+  marks come in through `step(cin, bank_rd_mask=...)`, a keyword and not a
+  `CycleIn` field, since it is no input of the unit; `Bank` keeps a
+  column's marks with its data and `Harness` passes them. Off, the marks
+  are all 0 and nothing is computed.
 - **Harness** (`harness.py`): the host side for tests that don't need to
   drive cycles one by one: `reset()`, `load(file, idx, value)` (a
   configuration write while idle), `program(words)` (the CRF),
@@ -581,12 +593,12 @@ run at every command.
 | `test_tr_timing_probes` | the windows computed from the timing table at the probes' measured distances: D22 (1 command after a MAC with register sources, 2 after one with a bank operand), D23 (affected for *d* = 1 to *L* for each of the 7 producers), D26's three pairs | [TOP-ARCH-10], [TOP-PIPE-1] |
 | `test_tr_never_silent` | every kernel given is either translated or listed with a reason; the counts add up | – |
 | `test_tr_report_counts` | the report counts each reason once per kernel, names every excluded kernel, and takes run-time exclusions (nan-timeout) | – |
-| `test_tr_nop_insertion` | translated kernels pass the assembler's rule checks and [TOP-HAZ-6] along their stream; every inserted NOP slot is needed (one fewer breaks [TOP-HAZ-3] or [TOP-HAZ-6]). No rule-break report on the model: #119, with the model | [TOP-HAZ-3], [TOP-HAZ-6] |
+| `test_tr_nop_insertion` | translated kernels pass the assembler's rule checks and [TOP-HAZ-6] along their stream, and the cycle-level model on the stream reports nothing (#119); every inserted NOP slot is needed (one fewer breaks [TOP-HAZ-3] or [TOP-HAZ-6], by those checks and by the model's report) | [TOP-HAZ-3], [TOP-HAZ-6] |
 | `test_tr_nop_cut_back` | a pad on a loop's back edge makes an earlier pad one slot too long; it is cut back | [TOP-HAZ-3] |
 | `test_tr_nop_insertion_bank` | [TOP-HAZ-6] across a loop's back edge, where ANEMOS's JUMP-fetch command makes 4 commands of bankside's 3 slots: one NOP slot, landed on by the JUMP | [TOP-HAZ-6], [TOP-ISA-4] |
 | `test_tr_jump_recompute` | each JUMP still targets the same instruction, keeps [TOP-ISA-14] and [TOP-ISA-7] | [TOP-ISA-14], [TOP-ISA-7] |
 | `test_tr_streams` | bankside's stream has one trigger per slot, ANEMOS's address for each instruction, none for a JUMP fetch; ANEMOS's has one command per cycle and one per JUMP fetch | [TOP-ISA-4], [TOP-ISA-12], [TOP-ARCH-6] |
-| `test_tr_preserves_meaning` | random translatable kernels: bankside runs the same kernel instructions in the same order as ANEMOS (the assembler's walker against the probes' ANEMOS control model), each word as translated, with the same addresses. The model on both (the cycle-level model on the translated kernel and its stream against `Model(inorder=True)` on the original order): #119, once the cycle-level model (#115) is merged | [TOP-HAZ-3], [TOP-HAZ-6], [TOP-PIPE-1] |
+| `test_tr_preserves_meaning` | random translatable kernels: bankside runs the same kernel instructions in the same order as ANEMOS (the assembler's walker against the probes' ANEMOS control model), each word as translated, with the same addresses; and the cycle-level model on the translated kernel and its stream gives the same bank writes, in order, and the same register contents as `Model(inorder=True)` on the kernel's own words in the original order (#119) | [TOP-HAZ-3], [TOP-HAZ-6], [TOP-PIPE-1] |
 
 ### `test_anemos_runner.py` (#118, marker `anemos`, local only)
 
@@ -611,22 +623,30 @@ intended-differences table).
 
 | Test | What it checks | IDs |
 |---|---|---|
-| `test_mask_relu_input` | `MOV(RELU)` marks exactly the lanes whose input is 0x8000 or 0xFC01 to 0xFFFF, for every destination kind | [TOP-FP-8] |
+| `test_mask_relu_input` | `MOV(RELU)` into a GRF marks exactly the lanes whose input is 0xFC01 to 0xFFFF, not 0x8000 (#147), from a GRF, the bank and an SRF (broadcast): all 65536 inputs through the GRF rule, the edges and a seeded sample through the model | [TOP-FP-8] |
 | `test_mask_relu_srf_bank` | `MOV(RELU)` into an SRF or a bank marks every lane whose input has the sign bit set; GRF → SRF looks at lane 0 only | [TOP-ISA-30], [TOP-ISA-29] |
-| `test_mask_travels` | each rule of the paragraph: a lane-wise operation with a marked operand lane marks that result lane; GRF → SRF takes lane 0's mark; an SRF broadcast of a marked entry marks 16 lanes (an ADD, MUL or MAC source, MAD's addend, MOV into a GRF); a bank store keeps the marks with the column and a load brings them back; a write of unmarked values clears them | [TOP-ISA-11], [TOP-ISA-29] |
-| `test_compare_nan_class` | a NaN matches any NaN; a NaN against a number, or a different number, is a mismatch | [TOP-FP-6] |
-| `test_compare_masked` | marked lanes are skipped and counted; an unmarked mismatch fails and names the write, lane and both values | – |
+| `test_mask_travels` | each rule of the paragraph: a lane-wise operation with a marked operand lane marks that result lane; GRF → SRF takes lane 0's mark; an SRF broadcast of a marked entry marks 16 lanes (an ADD, MUL or MAC source, MAD's addend, MOV into a GRF); a bank store keeps the marks with the column and a load brings them back; a write of unmarked values, a configuration write and a preload clear them | [TOP-ISA-11], [TOP-ISA-29] |
+| `test_masks_off` | marks never change a value: random translated kernels with marked lanes give the same writes with masks on and off; off, every mark is 0 | – |
+| `test_compare_nan_class` | a NaN matches any NaN; a NaN against a number, or a different number, is a mismatch; 0x0000 and 0x8000 are equal ([TOP-FP-5], ANEMOS's −0 bank write) | [TOP-FP-6], [TOP-FP-5] |
+| `test_compare_masked` | marked lanes are skipped and counted; an unmarked mismatch fails and names the write, lane and both values; a missing write or another address is a mismatch | – |
+| `test_nan_check` | the NaN verdict on the model, 14 cases: a NaN into MUL or MAD, read from an SRF (ADD's SRF_A, a MOV), in SRF_M[0], a marked lane into MUL: an exclusion; a NaN in a GRF or bank operand of ADD, a NaN accumulator of MAC, a NaN in an SRF entry nothing reads, a marked lane into ADD's GRF operand: not | [TOP-FP-6] |
 
 ### `test_vs_anemos.py` (#119, marker `anemos`, local only)
 
 | Test | What it checks | IDs |
 |---|---|---|
-| `test_anemos_<instruction>` | one directed kernel per instruction (MOV in each pair kind, `MOV(RELU)`, ADD, MUL, MAD, MAC, NOP, JUMP, EXIT): ANEMOS's bank writes equal the model's on unmarked lanes, NaN as a class | [VER-2] |
-| `test_anemos_vectors` | small vector kernels (add, multiply, ReLU, a GEMV partial sum) on random data | [VER-2] |
-| `test_anemos_masked` | kernels that hit the ReLU differences: the masked lanes are where the model marks them, and counted | [TOP-FP-8], [TOP-ISA-30] |
+| `test_anemos_instr` | one directed kernel per instruction, 18 kernels (MOV in each pair kind, ADD, MUL, MAD and MAC in their operand kinds, NOP, JUMP, EXIT, −0 and NaN results of ADD): ANEMOS's bank writes equal the model's, NaN as a class, nothing marked | [VER-2] |
+| `test_anemos_vectors` | small vector kernels on random data: add, multiply, ReLU, scale and bias in loops over columns, a GEMV partial sum | [VER-2] |
+| `test_anemos_masked` | kernels that hit the ReLU differences (`MOV(RELU)` into a GRF, an SRF and a bank) and carry the marks through ADD, MAD's addend, MAC's accumulator, an SRF broadcast and the bank: the model's marks are the ones the VER-2 rows give for the kernel's data, write by write; the unmarked lanes agree; on some marked lane ANEMOS differs | [TOP-FP-8], [TOP-ISA-30] |
+| `test_anemos_nan` | NaN kernels ANEMOS doesn't finish: excluded as `nan-timeout` by the model's verdict | [TOP-FP-6] |
+| `test_anemos_excluded` | kernels the translator refuses (FILL, `NOP 0`, back-to-back MACs, the late addend read, MAD with a bank and GRF_B, an index above 7, JUMP IMM1 = 0, a shared port): named with their reason, not run | [VER-2] |
+| `test_anemos_summary` | prints the counts: kernels given, run, agreeing; bank writes compared; marked lanes; exclusions by reason | – |
 
 The excluded kernels and the masked-lane counts are reported with the
-results, as [VER-2] requires.
+results, as [VER-2] requires (`-s` prints `test_anemos_summary`'s report).
+The `rt_`-named runs of `test_anemos_runner.py` and the kernels here use
+separate ANEMOS run folders by name, so the two files can run in one
+session; two sessions at once would share them.
 
 ## Requirement coverage
 
@@ -636,8 +656,9 @@ assembler, the model and the translator, not the RTL: the RTL's side is the
 system testplan's [Requirement coverage](README.md#requirement-coverage).
 The tests not named here check the DV code itself and no rule of the
 spec: `test_oracle_independent`, `test_tr_never_silent`,
-`test_compare_masked`, `test_runner_nop_exit`, `test_runner_store`; and
-`test_anemos_<instruction>` and `test_anemos_vectors` are [VER-2] itself.
+`test_compare_masked`, `test_masks_off`, `test_anemos_summary`,
+`test_runner_nop_exit`, `test_runner_store`; and `test_anemos_instr`,
+`test_anemos_vectors` and `test_anemos_excluded` are [VER-2] itself.
 
 | ID | Rule | Unit tests | Not here, and why |
 |---|---|---|---|
@@ -667,8 +688,8 @@ spec: `test_oracle_independent`, `test_tr_never_silent`,
 | [TOP-FP-2] | correctly rounded, RNE | `test_add`, `test_mul`, `test_fp_classes` | |
 | [TOP-FP-3] | MAC and MAD unfused | `test_mad`, `test_mac`, `test_unfused_witness`, `test_guide_kernels` | |
 | [TOP-FP-4] | subnormals, overflow | `test_fp_classes` | |
-| [TOP-FP-5] | IEEE special cases | `test_fp_classes` | |
-| [TOP-FP-6] | canonical NaN 0x7E00 | `test_nan_canonical`, `test_compare_nan_class` | |
+| [TOP-FP-5] | IEEE special cases | `test_fp_classes`, `test_compare_nan_class` (±0 equal on bank writes) | |
+| [TOP-FP-6] | canonical NaN 0x7E00 | `test_nan_canonical`, `test_compare_nan_class`, `test_nan_check`, `test_anemos_nan` | |
 | [TOP-FP-7] | no exception flags | none | the model keeps no flags and the unit has no port for them: nothing to test |
 | [TOP-FP-8] | ReLU on the sign bit | `test_relu_exhaustive`, `test_mov_relu_pairs`, `test_guide_kernels`, `test_mask_relu_input`, `test_anemos_masked` | |
 | [TOP-FP-9] | MOV and FILL copy bits | `test_copy_bits_exhaustive`, `test_mov_pairs` | |
@@ -768,6 +789,14 @@ Each is **[bankside]**, DV's own; the PR lists the options weighed.
 14. **A read in a reset cycle by an entry the reset removes** (S2 to S4)
     makes no `unwritten-read` report (#115): the value reaches no output,
     so predicting goes on.
+15. **The marks are in the model** (`Model(masks=True)`), not in a
+    separate pass over the model's trace (#119): they travel exactly where
+    the values do, write-through and the accumulator bypass included,
+    with no second copy of the datapath.
+16. **The NaN verdict counts a marked lane** reaching a MUL or MAD operand,
+    an SRF read or SRF_M[0] as a NaN case (#119): the model's value there
+    isn't ANEMOS's, which may be a NaN (a negative NaN ANEMOS's ReLU
+    keeps).
 
 ## Open points
 

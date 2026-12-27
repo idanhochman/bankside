@@ -189,7 +189,7 @@ a row is named in it where the handling depends on the measurement.
 | −0: kept in bankside; ANEMOS's model writes every −0 lane to the bank as +0 (probes D2, D27) | [TOP-FP-5], [TOP-FP-9] | compared: on bank writes 0x0000 and 0x8000 are equal. No lane mask: a zero's sign never changes a non-zero result through ADD, MUL, MAD, MAC, ReLU or moves, checked over all 65536 operands by [fp_relu_nan.py](../doc/examples/fp_relu_nan.py) (section 5) |
 | `MOV(RELU)` into an SRF or a bank: ANEMOS ignores R | [TOP-ISA-30] | masked: lanes whose input has the sign bit set (for GRF → SRF, lane 0) |
 | NaN bit patterns: 0x7E00 against ANEMOS's `half` library | [TOP-FP-6] | compared as a class (any NaN matches any NaN) |
-| A NaN into MUL, MAD, or an SRF_A operand of ADD: ANEMOS's model doesn't finish the run (probe D4) | [TOP-FP-6] ([NaN results compared](../doc/theory_of_operation.md#nan-results-compared)) | excluded: there is no ANEMOS result to compare. Each ANEMOS run has a time limit; a run that hits it counts as this exclusion only when the reference model shows a NaN reaching a MUL, a MAD or an SRF_A operand of an ADD, and any other timeout is a failure (D4's survey also found MUL with a NaN bank operand not finishing, and ADD with a NaN bank operand and MAC with a NaN accumulator finishing; no other NaN case was measured) |
+| A NaN into MUL, MAD, or an SRF_A operand of ADD: ANEMOS's model doesn't finish the run (probe D4); nor with a NaN read from an SRF by any instruction, MOV included, or a NaN held in SRF_M[0], read or not (#119's runs, [#165](https://github.com/idanhochman/bankside/issues/165)) | [TOP-FP-6] ([NaN results compared](../doc/theory_of_operation.md#nan-results-compared)) | excluded: there is no ANEMOS result to compare. Each ANEMOS run has a time limit; a run that hits it counts as this exclusion only when the reference model shows a NaN reaching a MUL or MAD operand (MAD's addend included), a NaN read from an SRF, a NaN in SRF_M[0], or a marked lane in one of those places (ANEMOS's value there may be a NaN the model doesn't have, such as a negative NaN its ReLU keeps; **[bankside]**, #119). Any other timeout is a failure. D4's survey also found MUL with a NaN bank operand not finishing, and ADD with a NaN bank operand and MAC with a NaN accumulator finishing. #119 found a NaN in SRF_M[3] or SRF_A[0] that nothing reads finishing ([vs_anemos.md](doc/vs_anemos.md)); no other NaN case was measured |
 | Commands per JUMP fetch: 0 against 1 | [TOP-ISA-4] | translated: ANEMOS's JUMP-fetch commands are dropped from bankside's stream; the comparison is of bank writes, not commands |
 | `NOP n`: ANEMOS counts *n* cycles and drops commands meanwhile | [TOP-ISA-12] | ANEMOS run with one command per cycle; `NOP 0` (1 slot against 256) excluded |
 | JUMP with IMM1 = 0 | [TOP-ISA-13] | excluded |
@@ -218,7 +218,12 @@ lane-wise operation with a masked operand lane gives a masked result lane, a
 GRF → SRF move takes lane 0's mark, an SRF broadcast of a masked entry marks
 all 16 lanes, a bank store keeps the marks with the column, and a write of an
 unmasked value clears them. Bank writes are compared on their unmasked lanes,
-and the count of masked lanes is reported.
+and the count of masked lanes is reported. The marks are the model's
+(`Model(masks=True)`, [env/masks.py](env/masks.py)); the v1 bank keeps a
+column's marks with its data; the comparison, the NaN verdict and the run
+of a translated kernel on the model are [env/compare.py](env/compare.py)
+(#119; review page [vs_anemos.md](doc/vs_anemos.md)). In M3 the model, not
+the RTL, is compared with ANEMOS (#108); the RTL joins in M4 and M5.
 
 The control differences change the control flow, not a value, so they can't be
 masked per lane; the kernels or runs that hit them are excluded from VER-2 and
