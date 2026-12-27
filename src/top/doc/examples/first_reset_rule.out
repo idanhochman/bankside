@@ -1,0 +1,53 @@
+1. The worked hosts of interfaces.md ([TOP-IF-13], item 5)
+
+H1: trigger held through the first reset cycle (cycle 3)
+ cycle  rst_n trig cfg | PC busy | what happens
+   1      1     0    0  |  X    X | -
+   2      1     0    0  |  X    X | -
+   3      0     1    0  |  X    X | trigger ignored (TOP-IF-1)
+   4      1     1    0  |  0    0 | slot, fetches CRF[0]
+   5      1     0    0  |  1    1 | -
+   (a): no break    (b): cycle 3
+ok   H1: (a) no break, (b) a break in cycle 3; the slot in cycle 4 fetches CRF[0] either way
+ok   H1: cycle 4 is the first slot, at PC 0
+
+H2: a trigger with rst_n = 1 before the first reset (cycle 2)
+ cycle  rst_n trig cfg | PC busy | what happens
+   1      1     0    0  |  X    X | -
+   2      1     1    0  |  X    X | slot at PC X: undefined
+   3      0     0    0  |  X    X | -
+   4      1     1    0  |  0    0 | slot, fetches CRF[0]
+   5      1     0    0  |  1    1 | -
+   (a): cycle 2    (b): cycle 2
+ok   H2: both report cycle 2, a slot at an undefined PC
+
+H3: a configuration write in the first reset cycle (cycle 3)
+ cycle  rst_n trig cfg | PC busy | what happens
+   1      1     0    0  |  X    X | -
+   2      1     0    0  |  X    X | -
+   3      0     0    1  |  X    X | cfg write, busy X: undefined
+   4      1     0    1  |  0    0 | cfg write takes effect
+   5      1     1    0  |  0    0 | slot, fetches CRF[0]
+   (a): cycle 3    (b): cycle 3
+ok   H3: both report cycle 3, busy undefined in the write's cycle
+ok   H3: the write in cycle 4 takes effect (busy 0, trig_valid 0)
+
+H4: the rule kept: reset in cycle 3, write in 4, trigger in 5
+ cycle  rst_n trig cfg | PC busy | what happens
+   1      1     0    0  |  X    X | -
+   2      1     0    0  |  X    X | -
+   3      0     0    0  |  X    X | -
+   4      1     0    1  |  0    0 | cfg write takes effect
+   5      1     1    0  |  0    0 | slot, fetches CRF[0]
+   (a): no break    (b): no break
+ok   H4: no break under either
+
+2. Every host sequence of 5 cycles
+   sequences: 32768; reported by (a): 23405; by (b): 28086; added by (b): 4681
+   with an undefined slot or write: 18724; with only a cfg write under trig_valid = 1 (TOP-IF-6) before the end of the first reset: 4681
+ok   (a) reports exactly the cycles with an undefined effect or a cfg write under trig_valid = 1
+ok   every break under (a) is a break under (b)
+ok   every sequence only (b) reports is a sequence neither reports plus triggers in reset cycles, with the same final state
+ok   the options differ
+
+all checks passed
