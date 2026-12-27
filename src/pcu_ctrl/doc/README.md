@@ -207,8 +207,9 @@ to differ, the rule is right.
   At the rising edge that ends a cycle with `rst_n` = 0, every register with
   a reset value takes it ([TOP-IF-4]); the registers without one may change
   or not. Before the first such edge after power-up, the state is undefined,
-  and the unit must be reset before its first trigger, as the top spec's
-  [TOP-IF-13] states for the whole unit.
+  and the unit must be reset before its first slot, as the top spec's
+  [TOP-IF-13] states for the whole unit (a trigger in a reset cycle is no
+  slot, [CTRL-5]).
 
 - **[CTRL-5]** **Slots and reset.** A cycle is a **slot** if and only if
   `trig_valid` = 1 and `rst_n` = 1 ([TOP-IF-1], [TOP-PIPE-4]). This settles

@@ -17,7 +17,7 @@ register files. **[bankside]** throughout, unless marked.
 | Port | Dir | Width | Description |
 |---|---|---|---|
 | `clk` | in | 1 | Unit clock (DRAM core clock); every register is clocked on its rising edge ([TOP-ARCH-11]) |
-| `rst_n` | in | 1 | Synchronous reset, active low ([TOP-IF-4]); the host holds it at 0 for at least one cycle before its first trigger or configuration write ([TOP-IF-13]) |
+| `rst_n` | in | 1 | Synchronous reset, active low ([TOP-IF-4]); the host holds it at 0 for at least one cycle before its first slot or configuration write ([TOP-IF-13]) |
 | **Trigger** | | | |
 | `trig_valid` | in | 1 | One issue slot this cycle |
 | `trig_row` | in | ROW_W | Row of the triggering command |
@@ -109,10 +109,20 @@ register files. **[bankside]** throughout, unless marked.
   4. `bank_rd_en` is 0 in every cycle with `trig_valid` = 0 or `rst_n` = 0
      ([TOP-IF-2]), before the first reset too.
   5. **Host rule:** the host holds `rst_n` = 0 for at least one cycle before
-     its first trigger and before its first configuration write. A trigger
-     or a configuration write before the end of the first reset cycle has
-     no defined effect: the PC, the loop state and `busy` (which gates the
-     configuration write, [TOP-IF-8]) are undefined.
+     its first slot ([TOP-IF-1]) and before its first configuration write.
+     The host breaks the rule with:
+     - a slot (`trig_valid` = 1 and `rst_n` = 1) in a cycle before the
+       first cycle with `rst_n` = 0, or
+     - a cycle with `cfg_wr_en` = 1 up to and including the first cycle
+       with `rst_n` = 0.
+
+     Such a slot or configuration write has no defined effect: the PC, the
+     loop state and `busy` (which gates the configuration write,
+     [TOP-IF-8]) are undefined. A trigger in a cycle with `rst_n` = 0, the
+     first reset cycle included, is not a slot. [TOP-IF-1] defines it as
+     ignored, so it doesn't break the rule. The reference model reports
+     each break, and the rule's assertion flags it, in the cycle of the
+     slot or the write. **[bankside]** (#161)
 
   The rule is option (a) of #46. The other option weighed: (b) give the
   control registers their reset values at power-up, with an `initial`
@@ -137,6 +147,56 @@ register files. **[bankside]** throughout, unless marked.
   trigger ([TOP-IF-7]). `bank_rd_en` is 0 in every cycle without a slot.
   [figures_check.py](examples/figures_check.py) checks the cells against
   the rule. Source: [first_reset.wave.json](img/first_reset.wave.json).*
+
+  **Which host actions break item 5 (#161).** The rule is stated on the
+  host's own signals, and apart from one case below it reports only
+  actions whose effect isn't defined. A trigger in a reset cycle has a defined effect, even in the
+  first reset cycle: [TOP-IF-1] and [CTRL-5] make it no slot, with
+  `bank_rd_en` = 0 (item 4), and the reset values win at the edge
+  ([TOP-IF-4]). A configuration write in the first reset cycle doesn't:
+  `busy` is undefined in that cycle (item 1), so whether the gate of
+  [TOP-IF-8] passes it is undefined. The one exception is a configuration
+  write with `trig_valid` = 1, which the gate ignores whatever `busy` is.
+  It still breaks item 5, and [TOP-IF-6] as well. After the first reset
+  the rule has nothing more to say: triggers in later reset cycles are
+  [TOP-IF-1]'s, and configuration writes are [TOP-IF-6]'s. Options
+  weighed (#161, from #115):
+
+  - (a) **A trigger in a reset cycle is no break** (chosen). A break is a
+    slot before the first reset cycle, or a configuration write up to and
+    including it. This is the choice DV made in #115, and the reference
+    model implements it.
+  - (b) **Any trigger or configuration write up to and including the first
+    reset cycle breaks the rule**, a trigger in that reset cycle included.
+    That would flag a host that holds `trig_valid` = 1 through its reset,
+    although [TOP-IF-1] defines that trigger and nothing undefined happens.
+    It would also make the rule's assertion test `trig_valid` alone, while
+    every other rule of the unit counts slots ([CTRL-5]).
+
+  The papers describe no reset, and ANEMOS has no undefined state and no
+  such rule (above). So the choice is bankside's own.
+
+  The worked hosts below are idle in cycle 1, have their first reset cycle
+  in cycle 3, and differ only in what they do in cycles 2 to 5. "X" is
+  undefined.
+
+  | Host | Cycle 2 | Cycle 3 (`rst_n` = 0) | Cycle 4 | Cycle 5 | Breaks under (a) | Under (b) |
+  |---|---|---|---|---|---|---|
+  | H1 | – | trigger: ignored ([TOP-IF-1]) | trigger: the first slot, fetches CRF[0] | – | none | cycle 3 |
+  | H2 | trigger: a slot at PC X, undefined | – | trigger: a slot, fetches CRF[0] | – | cycle 2 | cycle 2 |
+  | H3 | – | configuration write: `busy` X, undefined | configuration write: takes effect (`busy` = 0) | trigger: a slot, fetches CRF[0] | cycle 3 | cycle 3 |
+  | H4 | – | – | configuration write: takes effect | trigger: a slot, fetches CRF[0] | none | none |
+
+  H1 is where the options differ. The unit does the same under both, and
+  from cycle 4 on H1 runs exactly as it would without the trigger in
+  cycle 3. [first_reset_rule.py](examples/first_reset_rule.py) traces the
+  four hosts cycle by cycle. It also runs all 32768 host sequences of five
+  cycles and checks three things. (a) reports exactly the cycles with an
+  undefined slot or configuration write, plus the configuration writes
+  with `trig_valid` = 1. (b) reports all of these. And every sequence that
+  only (b) reports is a sequence that neither option reports with triggers
+  added in reset cycles, and it ends in the same state (4681 sequences).
+  Output: [first_reset_rule.out](examples/first_reset_rule.out).
 
 - **[TOP-IF-5]** **Configuration writes** take effect at the end of the cycle.
   `dbg_rd_data` shows the written value already in the cycle of the write,
