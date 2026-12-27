@@ -325,7 +325,8 @@ class Report:
   run-time checks of the guide's
   [JUMP rules: the text and the run](../doc/programmers_guide.md#jump-rules-the-text-and-the-run).
   [TOP-IF-13] is a trigger (outside a reset cycle, where [TOP-IF-1] ignores
-  it) or a configuration write up to and including the first reset cycle;
+  it; spec gap #161) or a configuration write up to and including the first
+  reset cycle;
   a [TOP-IF-6] report is any cycle with `cfg_wr_en` = 1 and `busy` = 1 or
   `trig_valid` = 1, whatever its select and index.
   The hazards count slots only between resets

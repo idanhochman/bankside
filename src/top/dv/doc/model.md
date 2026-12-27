@@ -10,7 +10,12 @@ page has no waveforms. The proof is in three parts: the worked toy examples
 (section 3).
 
 Everything here was produced at commit `a5699ee`, with these commands run
-from the repo root:
+from the repo root. Sections 1 and 3 were regenerated at `7b5acbe` (#115),
+when `Model()` became the cycle level and the fault script began to run
+every model test: toy 1's S5 write is now in cycle 10, four cycles after
+its slot, and section 3's table now lists the #115 tests that also catch
+each fault. Section 2 is #114's run; the cycle level's results are on
+[model_cycle.md](model_cycle.md).
 
 ```
 .venv/bin/python src/top/dv/doc/model_toy.py           # section 1
@@ -29,7 +34,7 @@ reads the yaml.
 |---|---|
 | `fp16_lane.py` | the lane operations: `add` and `mul` as NumPy float16 with NaN as 0x7E00 ([TOP-FP-2], [TOP-FP-6]); `relu` by the sign bit ([TOP-FP-8]); `lanes`/`pack` (lane *l* is bits 16*l* + 15 to 16*l*, [TOP-ISA-29]); `broadcast` ([TOP-ISA-11]) |
 | `model_core.py` | the state (`RegFiles`: `None` means the written flag is clear; `Control`: PC, loop state, NOP counter, `err_illegal`, and `loop_set_pc` for #115's run-time [TOP-ISA-6] check). `plan_slot` is S1: the fetch, the JUMP resolution, and the slot kinds NOPSLOT, ILLJ, HOLD, ILL, NOP, EXIT and OP, with the next control state kept apart until the edge. `decode_op` gives what a legal data or ALU word reads and writes. The datapath is one function per stage: `read_sources` (S2), `mult_stage` (S3), `add_stage` (S4, MAC's accumulator read there), `result_write` (S5) |
-| `model.py` | `Model`, `CycleIn`, `CycleOut`, `Report` as the plan fixes them. `Model(inorder=True)`, the only mode so far, runs a slot's whole datapath in the cycle after its trigger |
+| `model.py` | `Model`, `CycleIn`, `CycleOut`, `Report` as the plan fixes them. `Model(inorder=True)`, #114's stand-in, runs a slot's whole datapath in the cycle after its trigger. From #115 `Model()` is the cycle level ([model_cycle.md](model_cycle.md)) |
 | `bank.py` | the v1 bank: the read is sampled at the end of the cycle and the data comes the next cycle; the write goes first on the same edge; a write before the first reset ends is ignored |
 | `harness.py` | `reset`, `load` (a configuration write while idle), `program`, `run`, `drain`, `read` (a debug read) |
 
@@ -87,10 +92,10 @@ Every cycle the harness drove (`h.outs`), from the reset on:
 | 4 | cfg GRF_B[1] | – | GRF_B[1] ← 0x3C02 (cfg) | 0 | 0 | – |
 | 5 | cfg SRF_A[1] | – | SRF_A[1] ← 0xBC00 (cfg) | 0 | 0 | – |
 | 6 | trigger | PC 0 OP | – | 0 | 0 | – |
-| 7 | trigger | PC 1 EXIT | GRF_A[0] ← 0x1C00 (S5) | 1 | 0 | – |
+| 7 | trigger | PC 1 EXIT | – | 1 | 0 | – |
 | 8 | idle | – | – | 1 | 0 | – |
 | 9 | idle | – | – | 1 | 0 | – |
-| 10 | idle | – | – | 1 | 0 | – |
+| 10 | idle | – | GRF_A[0] ← 0x1C00 (S5) | 1 | 0 | – |
 | 11 | idle | – | – | 1 | 0 | – |
 | 12 | idle | – | – | 0 | 0 | – |
 | 13 | debug read GRF_A[0] | – | – | 0 | 0 | 0x1C00 |
@@ -168,12 +173,14 @@ The 44 runs come from 24 test functions. `test_relu_exhaustive` (6 paths),
 `model_faults.py` puts one fault at a time into the source of `fp16_lane.py`,
 `model_core.py`, `model.py` or `np_oracle.py`. It does this in memory only;
 the files on disk aren't touched. Then it runs the model's tests at
-`--seed 1`. Most faults are a plausible misreading of the spec, and several
+`--seed 1`: since #115, every `test_model_*.py`, the cycle level's three
+files included, so the table also lists the #115 tests that catch each
+fault. Most faults are a plausible misreading of the spec, and several
 are what ANEMOS does where bankside differs. The last two break the
 expectation (the oracle), not the model. All 26 are caught, and the script
-exits 1 if one isn't.
+exits 1 if one isn't. The table below was regenerated at `b406333`.
 
-no fault: 44 passed in 15.29s
+no fault: 81 passed in 109.20s (0:01:49)
 
 | Fault | What it breaks | Tests that fail |
 |---|---|---|
@@ -187,31 +194,28 @@ no fault: 44 passed in 15.29s
 | `relu_bank_none` | R ignored for a bank destination (ANEMOS, [TOP-ISA-30]) | `test_mov_relu_pairs`, `test_relu_exhaustive` |
 | `fill_relu` | FILL applies R ([TOP-ISA-16] says it is ignored) | `test_copy_bits_exhaustive`, `test_fill_pairs`, `test_ignored_fields` |
 | `srf_lane1` | GRF -> SRF takes lane 1, not lane 0 ([TOP-ISA-29]) | `test_copy_bits_exhaustive`, `test_mov_pairs`, `test_mov_relu_pairs`, `test_relu_exhaustive` |
-| `no_broadcast` | an SRF source on lane 0 only, not broadcast ([TOP-ISA-11]) | `test_add`, `test_control_exit`, `test_control_jump_table`, `test_control_nop`, `test_copy_bits_exhaustive`, `test_fp_classes`, `test_guide_kernels`, `test_illegal_classes`, `test_lane_numbering`, `test_mac`, `test_mad`, `test_mov_pairs`, `test_mov_relu_pairs`, `test_mul`, `test_nan_canonical`, `test_pc_wrap`, `test_relu_exhaustive`, `test_srf_broadcast`, `test_unfused_witness` |
-| `lane_order` | lanes read in the wrong order: lane 0 at the top bits ([TOP-ISA-29]) | `test_add`, `test_copy_bits_exhaustive`, `test_fill_pairs`, `test_fp_classes`, `test_guide_kernels`, `test_lane_numbering`, `test_mac`, `test_mad`, `test_mov_pairs`, `test_mov_relu_pairs`, `test_mul`, `test_relu_exhaustive`, `test_srf_broadcast` |
-| `mad_addend_idx` | MAD's addend indexed by DST#, not SRC1# ([TOP-ISA-20]) | `test_fp_classes`, `test_lane_numbering`, `test_mad`, `test_nan_canonical`, `test_srf_broadcast`, `test_unfused_witness`, `test_written_flags` |
-| `mac_acc_entry` | MAC accumulates into GRF_B[0], not GRF_B[DST#] ([TOP-ISA-21]) | `test_control_jump_table`, `test_illegal_classes`, `test_lane_numbering`, `test_mac`, `test_nan_canonical`, `test_srf_broadcast` |
+| `no_broadcast` | an SRF source on lane 0 only, not broadcast ([TOP-ISA-11]) | `test_add`, `test_control_exit`, `test_control_jump_table`, `test_control_nop`, `test_copy_bits_exhaustive`, `test_fp_classes`, `test_guide_kernels`, `test_illegal_classes`, `test_lane_numbering`, `test_mac`, `test_mad`, `test_mov_pairs`, `test_mov_relu_pairs`, `test_mul`, `test_nan_canonical`, `test_pc_wrap`, `test_relu_exhaustive`, `test_reset_in_flight`, `test_srf_broadcast`, `test_unfused_witness` |
+| `lane_order` | lanes read in the wrong order: lane 0 at the top bits ([TOP-ISA-29]) | `test_add`, `test_copy_bits_exhaustive`, `test_dbg_reads`, `test_fill_pairs`, `test_fp_classes`, `test_guide_kernels`, `test_lane_numbering`, `test_mac`, `test_mad`, `test_mov_pairs`, `test_mov_relu_pairs`, `test_mul`, `test_relu_exhaustive`, `test_srf_broadcast` |
+| `mad_addend_idx` | MAD's addend indexed by DST#, not SRC1# ([TOP-ISA-20]) | `test_fp_classes`, `test_haz5_broken`, `test_hazard_sweep`, `test_lane_numbering`, `test_mad`, `test_nan_canonical`, `test_random_inorder`, `test_srf_broadcast`, `test_unfused_witness`, `test_written_flags` |
+| `mac_acc_entry` | MAC accumulates into GRF_B[0], not GRF_B[DST#] ([TOP-ISA-21]) | `test_control_jump_table`, `test_hazard_cases`, `test_hazard_sweep`, `test_illegal_classes`, `test_lane_numbering`, `test_mac`, `test_nan_canonical`, `test_srf_broadcast` |
 | `nop0_256` | NOP 0 lasts 256 slots (ANEMOS), not 1 ([TOP-ISA-12]) | `test_control_nop` |
-| `imm1_zero_taken` | a JUMP with IMM1 = 0 taken (ANEMOS), not never taken ([TOP-ISA-13]) | `test_control_exit`, `test_control_jump_broken`, `test_control_jump_table`, `test_guide_kernels`, `test_illegal_classes` |
-| `loop_once_less` | the body runs IMM1 times, not IMM1 + 1 ([TOP-ISA-3]) | `test_control_exit`, `test_control_jump_table`, `test_guide_kernels`, `test_illegal_classes` |
+| `imm1_zero_taken` | a JUMP with IMM1 = 0 taken (ANEMOS), not never taken ([TOP-ISA-13]) | `test_control_exit`, `test_control_jump_broken`, `test_control_jump_table`, `test_err_illegal_timing`, `test_every_slot_entry`, `test_guide_kernels`, `test_illegal_classes`, `test_rule_reports` |
+| `loop_once_less` | the body runs IMM1 times, not IMM1 + 1 ([TOP-ISA-3]) | `test_control_exit`, `test_control_jump_table`, `test_exit_loop_cleared`, `test_guide_kernels`, `test_illegal_classes` |
 | `hold_skips` | a held-over JUMP skipped, option (b) of [TOP-ISA-27] | `test_illegal_classes` |
-| `ill_no_flag` | an illegal word doesn't set err_illegal ([TOP-ISA-24]) | `test_illegal_classes` |
-| `illj_taken` | IMM0 > PC not illegal ([TOP-ISA-26]): the JUMP wraps | `test_control_jump_broken`, `test_illegal_classes` |
+| `ill_no_flag` | an illegal word doesn't set err_illegal ([TOP-ISA-24]) | `test_err_illegal_timing`, `test_illegal_classes` |
+| `illj_taken` | IMM0 > PC not illegal ([TOP-ISA-26]): the JUMP wraps | `test_control_jump_broken`, `test_illegal_classes`, `test_rule_reports` |
 | `pc_no_wrap` | PC + 1 doesn't wrap from 31 to 0 ([TOP-ISA-8]) | `test_pc_wrap` |
-| `cfg_while_busy` | a configuration write while busy takes effect ([TOP-IF-8]) | `test_written_flags` |
+| `cfg_while_busy` | a configuration write while busy takes effect ([TOP-IF-8]) | `test_busy_cases`, `test_busy_loop_and_stop`, `test_cfg_ignored`, `test_dbg_reads`, `test_rule_reports`, `test_written_flags` |
 | `no_unwritten_report` | a source read of an entry never written isn't reported ([TOP-ARCH-5]) | `test_written_flags` |
-| `reset_clears_rf` | reset clears the register files (ANEMOS, [TOP-ARCH-5]) | `test_written_flags` |
+| `reset_clears_rf` | reset clears the register files (ANEMOS, [TOP-ARCH-5]) | `test_err_illegal_timing`, `test_hazard_reset_bank_cases`, `test_hazard_reset_cases`, `test_hazard_reset_count`, `test_reset_in_flight`, `test_written_flags` |
 | `oracle_maximum` | broken expectation: the oracle's ReLU is np.maximum(x, 0) | `test_guide_kernels`, `test_mov_relu_pairs`, `test_relu_exhaustive` |
 | `oracle_fused` | broken expectation: the oracle's MAD is fused | `test_mad`, `test_srf_broadcast`, `test_unfused_witness` |
 
-One more fault is kept apart, because no test can catch it. It is not
-counted above:
-
-- `exit_keeps_loop`: EXIT sets only PC ← 0 and leaves the loop state, as in
-  ANEMOS ([TOP-ISA-5]). Tests that fail: none. As far as the argument and the
-  brute-force run in spec gap #155 show, no program issues EXIT while
-  `loop_active` = 1, so the clear has no observable effect. See "Not
-  verified".
+`exit_keeps_loop` (EXIT sets only PC ← 0 and leaves the loop state, as in
+ANEMOS, [TOP-ISA-5]) was kept apart here in #114, because no #114 test
+could catch it: without a CRF write in mid-kernel, no program issues EXIT
+while `loop_active` = 1 (spec gap #155). It is now in the cycle level's
+group, caught by `test_exit_loop_cleared` ([model_cycle.md](model_cycle.md#3-the-checks-can-fail)).
 
 One failure as pytest prints it, with the rerun line the conftest adds
 (`.venv/bin/python src/top/dv/doc/model_faults.py fused_mad`, trimmed):
@@ -240,7 +244,7 @@ All are **[bankside]**, DV's own; the PR lists the options weighed.
   in-order results, and needs no bank inside the model.
 - **`model.py` and a minimal `bank.py` are in #114.** The plan gives both to
   #115. The harness can't run a program without them, so #114 has the
-  stand-in `Model` (`inorder=True`, still the default) and the bank's
+  stand-in `Model` (`inorder=True`, the default until #115) and the bank's
   behaviour. #115 adds the cycle level and `test_bank_model`.
 - **The SRF paths of the exhaustive tests** send all 65536 patterns through
   `model_core.execute`, the function `step` calls for the slot, and a
@@ -261,14 +265,14 @@ All are **[bankside]**, DV's own; the PR lists the options weighed.
 
 ## Not verified
 
-- **EXIT's loop-state clear ([TOP-ISA-5]) can't be observed.** The fault
-  `exit_keeps_loop` (EXIT sets only PC ← 0, as in ANEMOS) fails no test. As
-  far as a brute-force run of 579194 small programs and an argument from the
-  backward-only JUMP show, no program issues EXIT while `loop_active` = 1.
-  The model keeps the clear as the spec states it. Filed as spec gap #155.
-- **Not cycle-exact yet** (#115): the cycle of register-file and bank
-  writes, a reset with slots in flight, and the rule-break reports. No test
-  here looks at them.
+- **EXIT's loop-state clear ([TOP-ISA-5]) couldn't be observed in #114.**
+  The fault `exit_keeps_loop` (EXIT sets only PC ← 0, as in ANEMOS) failed
+  no #114 test: without a CRF write in mid-kernel no program issues EXIT
+  while `loop_active` = 1 (spec gap #155). #115's `test_exit_loop_cleared`
+  (cases G and H of #155) catches it; see [model_cycle.md](model_cycle.md).
+- **Not cycle-exact in #114**: the cycle of register-file and bank writes,
+  a reset with slots in flight, and the rule-break reports. #115 added the
+  cycle level and its tests ([model_cycle.md](model_cycle.md)).
 - **The SRF paths** are exhaustive through the datapath function, and
   sampled (2048) through `step`.
 - **NumPy as the oracle** relies on its float16 `+` and `*` being correctly
