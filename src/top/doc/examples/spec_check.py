@@ -19,8 +19,9 @@ What it runs and checks:
   4. Links: every relative link and reference definition in src/*/doc/ and
      src/*/README.md resolves to a file, and every #anchor to a heading.
 
-Not run: paper_table3.py, which needs your own copy of the ISCA 2021 PDF
-(see src/top/doc/examples/README.md).
+Not run: paper_table3.py, which needs your own copy of the ISCA 2021 PDF,
+and anemos_srf_nan_runs.py, which builds and runs ANEMOS (see
+src/top/doc/examples/README.md).
 
 Run from the repo root:
     .venv/bin/python src/top/doc/examples/spec_check.py            # about 6 minutes
@@ -40,7 +41,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 SRC = ROOT / "src"
 RENDER = ROOT / ".claude" / "skills" / "diagrams" / "scripts" / "render.py"
-SKIP = {"paper_table3.py", "spec_check.py"}
+SKIP = {"paper_table3.py", "anemos_srf_nan_runs.py", "spec_check.py"}
 
 # Scripts whose saved .out comes from a fuller command than the default.
 # (script, arguments of the full command, relative to the repo root)
