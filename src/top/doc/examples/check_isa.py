@@ -15,7 +15,10 @@ Checks, in order:
      every instruction word the guide writes out encodes as written.
   6. Requirement IDs: each is defined (in bold) exactly once, and every
      reference points to a defined ID.
-  7. Every relative Markdown link resolves, including #anchors.
+  7. Every relative Markdown link resolves, including #anchors, in
+     src/top/doc/*.md, src/top/README.md and DV's src/top/dv/README.md. The
+     printed count leaves out DV's file, so the saved output depends only on
+     the architect's files (#163).
   8. The ANEMOS layout table matches ANEMOS's opcodes.h (as printed by
      anemos_ctrl.out) and the yaml; its worked words encode as written.
      (Printed between 5 and 6.)
@@ -428,15 +431,27 @@ def slugs(path):
     return out
 
 
-n = 0
-for p in docs + [TOP / "dv" / "README.md", TOP / "README.md"]:
+def check_links(p):
+    """Check every relative link in p; return how many there are."""
+    n = 0
     for target in re.findall(r"\]\(([^)]+)\)", p.read_text()):
         if re.match(r"https?:", target):
             continue
         file, _, anchor = target.partition("#")
         dest = (p.parent / file).resolve() if file else p
-        check(dest.exists(), f"{p.name}: {target} missing")
+        check(dest.exists(), f"{p.relative_to(TOP.parent.parent)}: {target} missing")
         if anchor and dest.exists() and dest.suffix == ".md":
-            check(anchor in slugs(dest), f"{p.name}: anchor {target}")
+            check(anchor in slugs(dest), f"{p.relative_to(TOP.parent.parent)}: anchor {target}")
         n += 1
-done(f"7 {n} relative links resolve")
+    return n
+
+
+# The printed count covers only the architect's files (src/top/doc/*.md and
+# src/top/README.md), so this script's saved output never depends on another
+# role's file (#163). DV's testplan (src/top/dv/README.md) links into the spec,
+# so its links are still checked, and a broken one fails the group, but they
+# are not counted.
+n = sum(check_links(p) for p in docs + [TOP / "README.md"])
+check_links(TOP / "dv" / "README.md")
+done(f"7 {n} relative links in src/top/doc/ and src/top/README.md resolve; "
+     "so do src/top/dv/README.md's (checked, not counted)")
